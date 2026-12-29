@@ -89,7 +89,7 @@ export default async function TopicPage({ params }: { params: Promise<{ slug: st
           "@type": "BreadcrumbList",
           itemListElement: [
             { "@type": "ListItem", position: 1, name: SITE.name, item: SITE.url },
-            { "@type": "ListItem", position: 2, name: page.group, item: `${SITE.url}/sections#${page.groupSlug}` },
+            { "@type": "ListItem", position: 2, name: page.group, item: `${SITE.url}/parts/${page.groupSlug}` },
             { "@type": "ListItem", position: 3, name: page.title, item: `${SITE.url}${page.href}` },
           ],
         },

@@ -1,4 +1,5 @@
 import type { Metadata } from "next";
+import Link from "next/link";
 import { TopNav } from "@/components/top-nav";
 import { Sidebar } from "@/components/sidebar";
 import { PageCard } from "@/components/page-card";
@@ -38,7 +39,7 @@ export default function SectionsPage() {
               <div className="mb-4 flex items-center gap-2.5">
                 <span className={cn("size-2 rounded-full", DOT[g.colour])} />
                 <h2 className="text-[13px] font-semibold uppercase tracking-[0.06em] text-muted">
-                  {g.name}
+                  <Link href={g.href} className="hover:text-accent">{g.name}</Link>
                 </h2>
                 <span className="tnum text-[12px] text-faint">{g.pages.filter((p) => p.status === "live").length}/{g.pages.length}</span>
               </div>

@@ -10,7 +10,7 @@ import { cn } from "@/lib/utils";
 
 /* Below the lg breakpoint the sidebar is hidden, so this is the only way to
    reach another chapter on a phone. A sheet from the left with the same list. */
-export function MobileMenu({ groups }: { groups: Pick<Group, "slug" | "name" | "pages">[] }) {
+export function MobileMenu({ groups }: { groups: Pick<Group, "slug" | "name" | "href" | "pages">[] }) {
   const [open, setOpen] = useState(false);
   const path = usePathname();
   useEffect(() => {
@@ -53,7 +53,7 @@ export function MobileMenu({ groups }: { groups: Pick<Group, "slug" | "name" | "
             </div>
             {groups.map((g) => (
               <div key={g.slug} className="mb-5">
-                <div className="mb-1.5 text-[12px] font-semibold uppercase tracking-[0.06em] text-muted">{g.name}</div>
+                <Link href={g.href} className={cn("mb-1.5 block text-[12px] font-semibold uppercase tracking-[0.06em]", g.href === path ? "text-accent" : "text-muted")}>{g.name}</Link>
                 {g.pages.map((p) => (
                   <Link
                     key={p.slug}

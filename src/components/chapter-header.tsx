@@ -32,7 +32,7 @@ export function ChapterHeader({
       <div aria-hidden className="hero-glow -top-16 h-[380px]" />
       <div className="mb-5 flex flex-wrap items-center gap-2.5 text-[13px]">
         <Link
-          href={`/sections#${page.groupSlug}`}
+          href={`/parts/${page.groupSlug}`}
           className="inline-flex items-center gap-1.5 rounded-full bg-accent-soft px-2.5 py-1 font-semibold text-accent"
         >
           <span className="size-1.5 rounded-full bg-accent" />

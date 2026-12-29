@@ -23,6 +23,8 @@ export interface Page {
 export interface Group {
   name: string;
   slug: string;
+  /** The part's introduction page. */
+  href: string;
   colour: string;
   pages: Page[];
 }
@@ -70,6 +72,7 @@ export const groups: Group[] = (manifest.groups as { name: string; pages: RawPag
   return {
     name: g.name,
     slug,
+    href: `/parts/${slug}`,
     colour: GROUP_COLOUR[slug] ?? "accent",
     pages: g.pages.map((p) => ({
       id: p.id,

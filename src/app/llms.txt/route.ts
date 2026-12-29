@@ -11,7 +11,7 @@ export function GET() {
   for (const g of groups) {
     const live = g.pages.filter((p) => p.status === "live" && p.kind === "topic");
     if (!live.length) continue;
-    lines.push(`## ${g.name}`, "");
+    lines.push(`## [${g.name}](${SITE.url}${g.href})`, "");
     for (const p of live) {
       const dek = readDoc("chapters", p.slug)?.frontmatter.dek ?? p.hook;
       lines.push(`- [${p.num} ${p.title}](${SITE.url}${p.href}): ${dek}`);

@@ -2,6 +2,7 @@ import fs from "node:fs";
 import path from "node:path";
 import matter from "gray-matter";
 import { allPages, groups } from "./manifest";
+import { partOf } from "./parts";
 
 export interface Hit {
   /** page slug */
@@ -39,7 +40,10 @@ const strip = (s: string) =>
  *  section that covers it, not just on the chapter that mentions it. */
 export function buildIndex(): Hit[] {
   const dir = path.join(process.cwd(), "content/chapters");
-  const out: Hit[] = [];
+  const out: Hit[] = groups.map((g) => ({
+    s: g.slug, t: g.name, g: "Part", k: "page", n: "", status: "live", u: g.href,
+    x: `${g.name} ${partOf(g).questions.map((q) => q.q).join(" ")}`.toLowerCase(),
+  }));
 
   for (const p of allPages) {
     const g = groups.find((x) => x.slug === p.groupSlug)!;

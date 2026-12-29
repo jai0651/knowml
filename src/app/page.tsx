@@ -129,7 +129,7 @@ export default function Home() {
               return (
                 <Link
                   key={g.slug}
-                  href={`/sections#${g.slug}`}
+                  href={g.href}
                   className={cn(
                     "group relative overflow-hidden rounded-2xl border border-line bg-surface bg-gradient-to-br to-transparent p-6 shadow-[var(--shadow)] transition hover:-translate-y-0.5 hover:border-accent",
                     TINT[g.colour],
@@ -170,7 +170,7 @@ export default function Home() {
                   every place it breaks and what the company did about it.
                 </p>
               </div>
-              <Link href="/sections#ml-system-design" className="inline-flex items-center gap-1 text-[14.5px] font-semibold text-accent">
+              <Link href="/parts/ml-system-design" className="inline-flex items-center gap-1 text-[14.5px] font-semibold text-accent">
                 All case studies <ArrowRight className="size-4" />
               </Link>
             </div>

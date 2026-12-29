@@ -18,7 +18,7 @@ export function TopNav() {
   return (
     <header className="sticky top-0 z-50 border-b border-line bg-bg/80 backdrop-blur-xl">
       <div className="mx-auto flex h-16 max-w-[1480px] items-center gap-3 px-4 sm:px-6">
-        <MobileMenu groups={groups.map((g) => ({ slug: g.slug, name: g.name, pages: g.pages }))} />
+        <MobileMenu groups={groups.map((g) => ({ slug: g.slug, name: g.name, href: g.href, pages: g.pages }))} />
         <Link href="/" className="flex items-center gap-2.5 text-[17px] font-bold tracking-[-0.02em] text-ink">
           <Logo className="size-[28px] drop-shadow-[0_4px_14px_rgba(124,58,237,0.45)]" />
           KnowML
