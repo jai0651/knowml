@@ -54,6 +54,7 @@ const GROUP_COLOUR: Record<string, string> = {
   "systems-safety-interview": "cloud",
   "hands-on": "data",
   "inference-serving": "cloud",
+  "voice-models": "lab",
   "ml-system-design": "cases",
   "the-labs": "lab",
   "model-atlas": "conc",

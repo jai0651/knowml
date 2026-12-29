@@ -3,8 +3,10 @@
 import { useEffect } from "react";
 
 /* The few behaviours a chapter body needs that HTML can't do on its own.
-   Today that's one: the Pause button on animated diagrams, which toggles a
-   class the stylesheet uses to stop the SVG animations. Readers who asked
+   There are two. Buttons with data-set choose the state of an .anfig figure,
+   and its parts with data-show="a b" appear in the states they name. And the
+   Pause button on animated diagrams toggles a class the stylesheet uses to
+   stop the SVG animations. Readers who asked
    their OS for reduced motion start with every diagram paused. */
 export function ChapterEnhance() {
   useEffect(() => {
@@ -23,6 +25,18 @@ export function ChapterEnhance() {
       label(btn, d.classList.contains("paused"));
     });
     const onClick = (e: MouseEvent) => {
+      const pick = (e.target as Element).closest<HTMLElement>(".anfig [data-set]");
+      const fig = pick?.closest<HTMLElement>(".anfig");
+      if (pick && fig) {
+        const state = pick.dataset.set!;
+        fig.dataset.state = state;
+        fig.querySelectorAll<HTMLElement | SVGElement>("[data-show]").forEach((el) => {
+          el.style.display = el.dataset.show!.split(" ").includes(state) ? "" : "none";
+        });
+        fig.querySelectorAll<HTMLElement>("[data-set]").forEach((b) => b.setAttribute("aria-pressed", String(b.dataset.set === state)));
+        fig.querySelectorAll("audio").forEach((a) => a.pause());
+        return;
+      }
       const btn = (e.target as Element).closest("[data-diagram-toggle]");
       const d = btn?.closest(".diagram");
       if (!btn || !d) return;

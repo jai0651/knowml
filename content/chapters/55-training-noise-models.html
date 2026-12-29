@@ -1,0 +1,1057 @@
+---
+title: "Training a Noise Model: The Data Decides"
+dek: "How do you teach a network to remove a fan from a voice when nobody ever recorded that voice without the fan? You make the examples yourself, and then almost everything depends on how well you make them."
+readingTime: "~17 min"
+prereqs: "noise suppression (54), neural network basics (04)"
+group: "Voice Models"
+label: "Chapter 55"
+description: "How noise suppression models are trained: mixing clean speech with noise, signal-to-noise ratio and loudness, compressed spectral losses, four common data mistakes, and how to judge the result with PESQ, DNSMOS and word error rate."
+---
+<section id="tldr">
+<p>Someone calls you with a fan running next to them, and you'd like a model that removes the fan and keeps the voice. A model learns from examples, and each example needs two things: a noisy call, and the same call without the noise. The second one is the right answer.</p>
+<p>Noisy calls are easy to find. The right answer isn't, because nobody recorded that call without the fan. We could ask the person to switch the fan off and say it again, but nobody says a sentence exactly the same way twice, and the two recordings would never line up.</p>
+<p>This chapter is about the way around that problem and what follows from it. We'll make our own examples, compare the model's attempt with the right answer, and then spend most of our time on the part that decides whether the model works: how close the made-up examples are to real calls. We'll keep following <strong>FastEnhancer</strong>, the open network from <a href="/topics/54-noise-suppression">chapter 54</a>, since its training recipe is public too.</p>
+</section>
+
+<section id="the-trick">
+<h2><span class="num">01</span>Making the noise ourselves</h2>
+<p>We take a clean recording of a voice and a separate recording of a fan, and we add them together. Now we have a noisy call, and we also have the clean voice that belongs to it.</p>
+<div class="diagram anfig c55" data-state="">
+<div class="diagram-title"><strong>Making a noisy call</strong></div>
+<div class="af-frame"><div class="af-stage">
+    <div class="af-eq">
+      <div class="af-panel"><svg viewBox="0 0 220 132" width="250" height="150" role="img"><rect x="0.5" y="0.5" width="219" height="131" rx="8" fill="#0f0f0c" stroke="#4ade80"/><polyline points="20.2,117.8 22.2,117.7 24.1,117.6 26.1,117.6 28.1,117.5 30.0,117.5 32.0,117.4 33.9,117.4 35.9,117.4 37.8,117.4 39.8,117.4 41.7,117.5 43.7,117.5 45.7,117.5 47.6,117.6 49.6,117.7 51.5,117.7 53.5,117.8 55.4,117.9 57.4,117.9 59.3,118.0 61.3,118.1 63.2,118.1 65.2,118.2 67.2,118.3" fill="none" stroke="#f5a524" stroke-width="1.6" stroke-opacity="0.94" stroke-linecap="round"/>
+<polyline points="20.2,111.6 22.2,111.5 24.1,111.3 26.1,111.1 28.1,111.0 30.0,110.9 32.0,110.9 33.9,110.8 35.9,110.8 37.8,110.8 39.8,110.9 41.7,110.9 43.7,111.0 45.7,111.1 47.6,111.2 49.6,111.3 51.5,111.4 53.5,111.6 55.4,111.7 57.4,111.9 59.3,112.0 61.3,112.2 63.2,112.3 65.2,112.4 67.2,112.5" fill="none" stroke="#f5a524" stroke-width="1.6" stroke-opacity="0.88" stroke-linecap="round"/>
+<polyline points="20.2,105.5 22.2,105.2 24.1,104.9 26.1,104.7 28.1,104.5 30.0,104.4 32.0,104.3 33.9,104.3 35.9,104.2 37.8,104.2 39.8,104.3 41.7,104.4 43.7,104.5 45.7,104.6 47.6,104.8 49.6,105.0 51.5,105.2 53.5,105.4 55.4,105.6 57.4,105.8 59.3,106.0 61.3,106.2 63.2,106.4 65.2,106.6 67.2,106.8" fill="none" stroke="#f5a524" stroke-width="1.6" stroke-opacity="0.81" stroke-linecap="round"/>
+<polyline points="20.2,99.3 22.2,98.9 24.1,98.6 26.1,98.3 28.1,98.1 30.0,97.9 32.0,97.8 33.9,97.7 35.9,97.6 37.8,97.7 39.8,97.7 41.7,97.8 43.7,98.0 45.7,98.2 47.6,98.4 49.6,98.6 51.5,98.9 53.5,99.2 55.4,99.5 57.4,99.7 59.3,100.0 61.3,100.3 63.2,100.6 65.2,100.8 67.2,101.1" fill="none" stroke="#f5a524" stroke-width="1.6" stroke-opacity="0.75" stroke-linecap="round"/>
+<polyline points="20.2,93.1 22.2,92.6 24.1,92.2 26.1,91.9 28.1,91.6 30.0,91.4 32.0,91.2 33.9,91.1 35.9,91.1 37.8,91.1 39.8,91.2 41.7,91.3 43.7,91.5 45.7,91.7 47.6,92.0 49.6,92.3 51.5,92.6 53.5,93.0 55.4,93.3 57.4,93.7 59.3,94.0 61.3,94.4 63.2,94.7 65.2,95.0 67.2,95.3" fill="none" stroke="#f5a524" stroke-width="1.6" stroke-opacity="0.38" stroke-linecap="round"/>
+<polyline points="20.2,86.9 22.2,86.4 24.1,85.9 26.1,85.4 28.1,85.1 30.0,84.8 32.0,84.6 33.9,84.5 35.9,84.5 37.8,84.5 39.8,84.6 41.7,84.8 43.7,85.0 45.7,85.3 47.6,85.6 49.6,85.9 51.5,86.3 53.5,86.8 55.4,87.2 57.4,87.6 59.3,88.0 61.3,88.5 63.2,88.9 65.2,89.2 67.2,89.6" fill="none" stroke="#f5a524" stroke-width="1.6" stroke-opacity="0.34" stroke-linecap="round"/>
+<polyline points="20.2,80.7 22.2,80.1 24.1,79.5 26.1,79.0 28.1,78.6 30.0,78.3 32.0,78.1 33.9,77.9 35.9,77.9 37.8,77.9 39.8,78.0 41.7,78.2 43.7,78.5 45.7,78.8 47.6,79.2 49.6,79.6 51.5,80.1 53.5,80.5 55.4,81.0 57.4,81.6 59.3,82.1 61.3,82.5 63.2,83.0 65.2,83.4 67.2,83.8" fill="none" stroke="#f5a524" stroke-width="1.6" stroke-opacity="0.31" stroke-linecap="round"/>
+<polyline points="20.2,74.5 22.2,73.8 24.1,73.2 26.1,72.6 28.1,72.1 30.0,71.8 32.0,71.5 33.9,71.3 35.9,71.3 37.8,71.3 39.8,71.5 41.7,71.7 43.7,72.0 45.7,72.3 47.6,72.8 49.6,73.3 51.5,73.8 53.5,74.3 55.4,74.9 57.4,75.5 59.3,76.1 61.3,76.6 63.2,77.2 65.2,77.7 67.2,78.1" fill="none" stroke="#f5a524" stroke-width="1.6" stroke-opacity="0.28" stroke-linecap="round"/>
+<polyline points="20.2,68.4 22.2,67.5 24.1,66.8 26.1,66.2 28.1,65.6 30.0,65.2 32.0,64.9 33.9,64.8 35.9,64.7 37.8,64.7 39.8,64.9 41.7,65.1 43.7,65.5 45.7,65.9 47.6,66.4 49.6,66.9 51.5,67.5 53.5,68.1 55.4,68.8 57.4,69.4 59.3,70.1 61.3,70.7 63.2,71.3 65.2,71.9 67.2,72.4" fill="none" stroke="#f5a524" stroke-width="1.6" stroke-opacity="0.24" stroke-linecap="round"/>
+<polyline points="20.2,62.2 22.2,61.3 24.1,60.4 26.1,59.7 28.1,59.2 30.0,58.7 32.0,58.4 33.9,58.2 35.9,58.1 37.8,58.2 39.8,58.3 41.7,58.6 43.7,59.0 45.7,59.4 47.6,60.0 49.6,60.6 51.5,61.2 53.5,61.9 55.4,62.6 57.4,63.4 59.3,64.1 61.3,64.8 63.2,65.4 65.2,66.1 67.2,66.6" fill="none" stroke="#f5a524" stroke-width="1.6" stroke-opacity="0.38" stroke-linecap="round"/>
+<polyline points="20.2,56.0 22.2,55.0 24.1,54.1 26.1,53.3 28.1,52.7 30.0,52.2 32.0,51.8 33.9,51.6 35.9,51.5 37.8,51.6 39.8,51.8 41.7,52.1 43.7,52.5 45.7,53.0 47.6,53.6 49.6,54.2 51.5,55.0 53.5,55.7 55.4,56.5 57.4,57.3 59.3,58.1 61.3,58.9 63.2,59.6 65.2,60.3 67.2,60.9" fill="none" stroke="#f5a524" stroke-width="1.6" stroke-opacity="0.31" stroke-linecap="round"/>
+<polyline points="20.2,49.8 22.2,48.7 24.1,47.7 26.1,46.9 28.1,46.2 30.0,45.7 32.0,45.3 33.9,45.0 35.9,44.9 37.8,45.0 39.8,45.2 41.7,45.5 43.7,46.0 45.7,46.5 47.6,47.2 49.6,47.9 51.5,48.7 53.5,49.5 55.4,50.4 57.4,51.2 59.3,52.1 61.3,52.9 63.2,53.7 65.2,54.5 67.2,55.2" fill="none" stroke="#f5a524" stroke-width="1.6" stroke-opacity="0.25" stroke-linecap="round"/>
+<polyline points="20.2,43.6 22.2,42.4 24.1,41.4 26.1,40.5 28.1,39.7 30.0,39.1 32.0,38.7 33.9,38.4 35.9,38.3 37.8,38.4 39.8,38.6 41.7,39.0 43.7,39.5 45.7,40.1 47.6,40.8 49.6,41.6 51.5,42.4 53.5,43.3 55.4,44.2 57.4,45.2 59.3,46.1 61.3,47.0 63.2,47.9 65.2,48.7 67.2,49.4" fill="none" stroke="#f5a524" stroke-width="1.6" stroke-opacity="0.19" stroke-linecap="round"/>
+<polyline points="20.2,37.4 22.2,36.2 24.1,35.0 26.1,34.0 28.1,33.2 30.0,32.6 32.0,32.1 33.9,31.9 35.9,31.8 37.8,31.8 39.8,32.1 41.7,32.4 43.7,33.0 45.7,33.6 47.6,34.4 49.6,35.2 51.5,36.1 53.5,37.1 55.4,38.1 57.4,39.1 59.3,40.1 61.3,41.1 63.2,42.0 65.2,42.9 67.2,43.7" fill="none" stroke="#f5a524" stroke-width="1.6" stroke-opacity="0.10" stroke-linecap="round"/>
+<polyline points="81.4,118.4 83.4,118.4 85.3,118.4 87.3,118.4 89.3,118.4 91.2,118.3 93.2,118.3 95.1,118.3 97.1,118.2 99.0,118.2 101.0,118.2 102.9,118.1 104.9,118.1 106.9,118.1 108.8,118.1 110.8,118.1 112.7,118.1 114.7,118.1 116.6,118.1 118.6,118.2 120.5,118.2 122.5,118.3 124.4,118.4 126.4,118.4 128.4,118.5" fill="none" stroke="#f5a524" stroke-width="1.6" stroke-opacity="0.94" stroke-linecap="round"/>
+<polyline points="81.4,112.9 83.4,112.9 85.3,112.9 87.3,112.8 89.3,112.8 91.2,112.7 93.2,112.6 95.1,112.6 97.1,112.5 99.0,112.4 101.0,112.4 102.9,112.3 104.9,112.2 106.9,112.2 108.8,112.2 110.8,112.2 112.7,112.2 114.7,112.2 116.6,112.3 118.6,112.4 120.5,112.5 122.5,112.6 124.4,112.7 126.4,112.9 128.4,113.1" fill="none" stroke="#f5a524" stroke-width="1.6" stroke-opacity="0.88" stroke-linecap="round"/>
+<polyline points="81.4,107.3 83.4,107.3 85.3,107.3 87.3,107.2 89.3,107.1 91.2,107.0 93.2,106.9 95.1,106.8 97.1,106.7 99.0,106.6 101.0,106.5 102.9,106.4 104.9,106.4 106.9,106.3 108.8,106.3 110.8,106.3 112.7,106.3 114.7,106.3 116.6,106.4 118.6,106.5 120.5,106.7 122.5,106.9 124.4,107.1 126.4,107.3 128.4,107.6" fill="none" stroke="#f5a524" stroke-width="1.6" stroke-opacity="0.81" stroke-linecap="round"/>
+<polyline points="81.4,101.8 83.4,101.8 85.3,101.7 87.3,101.6 89.3,101.5 91.2,101.4 93.2,101.3 95.1,101.1 97.1,101.0 99.0,100.8 101.0,100.7 102.9,100.6 104.9,100.5 106.9,100.4 108.8,100.4 110.8,100.4 112.7,100.4 114.7,100.4 116.6,100.6 118.6,100.7 120.5,100.9 122.5,101.1 124.4,101.4 126.4,101.8 128.4,102.1" fill="none" stroke="#f5a524" stroke-width="1.6" stroke-opacity="0.75" stroke-linecap="round"/>
+<polyline points="81.4,96.2 83.4,96.2 85.3,96.1 87.3,96.0 89.3,95.9 91.2,95.7 93.2,95.6 95.1,95.4 97.1,95.2 99.0,95.0 101.0,94.9 102.9,94.7 104.9,94.6 106.9,94.5 108.8,94.5 110.8,94.4 112.7,94.5 114.7,94.6 116.6,94.7 118.6,94.9 120.5,95.1 122.5,95.4 124.4,95.8 126.4,96.2 128.4,96.7" fill="none" stroke="#f5a524" stroke-width="1.6" stroke-opacity="0.38" stroke-linecap="round"/>
+<polyline points="81.4,90.7 83.4,90.7 85.3,90.6 87.3,90.4 89.3,90.3 91.2,90.1 93.2,89.9 95.1,89.7 97.1,89.5 99.0,89.3 101.0,89.1 102.9,88.9 104.9,88.7 106.9,88.6 108.8,88.6 110.8,88.5 112.7,88.6 114.7,88.7 116.6,88.8 118.6,89.1 120.5,89.4 122.5,89.7 124.4,90.1 126.4,90.6 128.4,91.2" fill="none" stroke="#f5a524" stroke-width="1.6" stroke-opacity="0.34" stroke-linecap="round"/>
+<polyline points="81.4,85.1 83.4,85.1 85.3,85.0 87.3,84.8 89.3,84.7 91.2,84.4 93.2,84.2 95.1,84.0 97.1,83.7 99.0,83.5 101.0,83.2 102.9,83.0 104.9,82.9 106.9,82.7 108.8,82.6 110.8,82.6 112.7,82.7 114.7,82.8 116.6,83.0 118.6,83.2 120.5,83.6 122.5,84.0 124.4,84.5 126.4,85.1 128.4,85.7" fill="none" stroke="#f5a524" stroke-width="1.6" stroke-opacity="0.31" stroke-linecap="round"/>
+<polyline points="81.4,79.6 83.4,79.5 85.3,79.4 87.3,79.3 89.3,79.0 91.2,78.8 93.2,78.5 95.1,78.2 97.1,78.0 99.0,77.7 101.0,77.4 102.9,77.2 104.9,77.0 106.9,76.8 108.8,76.7 110.8,76.7 112.7,76.8 114.7,76.9 116.6,77.1 118.6,77.4 120.5,77.8 122.5,78.3 124.4,78.9 126.4,79.5 128.4,80.3" fill="none" stroke="#f5a524" stroke-width="1.6" stroke-opacity="0.28" stroke-linecap="round"/>
+<polyline points="81.4,74.0 83.4,74.0 85.3,73.8 87.3,73.7 89.3,73.4 91.2,73.1 93.2,72.8 95.1,72.5 97.1,72.2 99.0,71.9 101.0,71.6 102.9,71.3 104.9,71.1 106.9,70.9 108.8,70.8 110.8,70.8 112.7,70.9 114.7,71.0 116.6,71.2 118.6,71.6 120.5,72.0 122.5,72.6 124.4,73.2 126.4,74.0 128.4,74.8" fill="none" stroke="#f5a524" stroke-width="1.6" stroke-opacity="0.24" stroke-linecap="round"/>
+<polyline points="81.4,68.5 83.4,68.4 85.3,68.3 87.3,68.1 89.3,67.8 91.2,67.5 93.2,67.2 95.1,66.8 97.1,66.4 99.0,66.1 101.0,65.8 102.9,65.5 104.9,65.2 106.9,65.0 108.8,64.9 110.8,64.9 112.7,65.0 114.7,65.1 116.6,65.4 118.6,65.8 120.5,66.3 122.5,66.9 124.4,67.6 126.4,68.4 128.4,69.3" fill="none" stroke="#f5a524" stroke-width="1.6" stroke-opacity="0.38" stroke-linecap="round"/>
+<polyline points="81.4,62.9 83.4,62.9 85.3,62.7 87.3,62.5 89.3,62.2 91.2,61.8 93.2,61.5 95.1,61.1 97.1,60.7 99.0,60.3 101.0,59.9 102.9,59.6 104.9,59.3 106.9,59.1 108.8,59.0 110.8,59.0 112.7,59.1 114.7,59.2 116.6,59.5 118.6,59.9 120.5,60.5 122.5,61.1 124.4,61.9 126.4,62.8 128.4,63.9" fill="none" stroke="#f5a524" stroke-width="1.6" stroke-opacity="0.31" stroke-linecap="round"/>
+<polyline points="81.4,57.4 83.4,57.3 85.3,57.1 87.3,56.9 89.3,56.6 91.2,56.2 93.2,55.8 95.1,55.4 97.1,54.9 99.0,54.5 101.0,54.1 102.9,53.8 104.9,53.5 106.9,53.2 108.8,53.1 110.8,53.1 112.7,53.1 114.7,53.3 116.6,53.7 118.6,54.1 120.5,54.7 122.5,55.4 124.4,56.3 126.4,57.3 128.4,58.4" fill="none" stroke="#f5a524" stroke-width="1.6" stroke-opacity="0.25" stroke-linecap="round"/>
+<polyline points="81.4,51.8 83.4,51.8 85.3,51.6 87.3,51.3 89.3,50.9 91.2,50.5 93.2,50.1 95.1,49.7 97.1,49.2 99.0,48.7 101.0,48.3 102.9,47.9 104.9,47.6 106.9,47.3 108.8,47.2 110.8,47.2 112.7,47.2 114.7,47.5 116.6,47.8 118.6,48.3 120.5,48.9 122.5,49.7 124.4,50.6 126.4,51.7 128.4,52.9" fill="none" stroke="#f5a524" stroke-width="1.6" stroke-opacity="0.19" stroke-linecap="round"/>
+<polyline points="81.4,46.3 83.4,46.2 85.3,46.0 87.3,45.7 89.3,45.3 91.2,44.9 93.2,44.4 95.1,43.9 97.1,43.4 99.0,42.9 101.0,42.5 102.9,42.1 104.9,41.7 106.9,41.5 108.8,41.3 110.8,41.3 112.7,41.3 114.7,41.6 116.6,41.9 118.6,42.5 120.5,43.2 122.5,44.0 124.4,45.0 126.4,46.2 128.4,47.4" fill="none" stroke="#f5a524" stroke-width="1.6" stroke-opacity="0.10" stroke-linecap="round"/>
+<polyline points="144.7,119.6 146.9,119.7 149.1,119.9 151.3,120.0 153.5,120.1 155.7,120.2 157.9,120.3 160.2,120.4 162.4,120.5 164.6,120.6 166.8,120.6 169.0,120.7 171.2,120.7 173.4,120.7 175.6,120.6 177.8,120.6 180.0,120.6 182.3,120.5 184.5,120.5 186.7,120.4 188.9,120.3 191.1,120.3 193.3,120.2 195.5,120.1 197.7,120.0" fill="none" stroke="#f5a524" stroke-width="1.6" stroke-opacity="0.94" stroke-linecap="round"/>
+<polyline points="144.7,115.1 146.9,115.4 149.1,115.7 151.3,116.0 153.5,116.2 155.7,116.5 157.9,116.7 160.2,116.9 162.4,117.0 164.6,117.1 166.8,117.2 169.0,117.3 171.2,117.3 173.4,117.3 175.6,117.3 177.8,117.2 180.0,117.2 182.3,117.1 184.5,116.9 186.7,116.8 188.9,116.7 191.1,116.5 193.3,116.3 195.5,116.2 197.7,116.1" fill="none" stroke="#f5a524" stroke-width="1.6" stroke-opacity="0.88" stroke-linecap="round"/>
+<polyline points="144.7,110.7 146.9,111.1 149.1,111.6 151.3,112.0 153.5,112.3 155.7,112.7 157.9,113.0 160.2,113.3 162.4,113.5 164.6,113.7 166.8,113.9 169.0,114.0 171.2,114.0 173.4,114.0 175.6,113.9 177.8,113.9 180.0,113.7 182.3,113.6 184.5,113.4 186.7,113.2 188.9,113.0 191.1,112.8 193.3,112.5 195.5,112.3 197.7,112.1" fill="none" stroke="#f5a524" stroke-width="1.6" stroke-opacity="0.81" stroke-linecap="round"/>
+<polyline points="144.7,106.2 146.9,106.8 149.1,107.4 151.3,108.0 153.5,108.5 155.7,108.9 157.9,109.4 160.2,109.7 162.4,110.0 164.6,110.3 166.8,110.5 169.0,110.6 171.2,110.7 173.4,110.7 175.6,110.6 177.8,110.5 180.0,110.3 182.3,110.1 184.5,109.9 186.7,109.6 188.9,109.3 191.1,109.0 193.3,108.7 195.5,108.4 197.7,108.1" fill="none" stroke="#f5a524" stroke-width="1.6" stroke-opacity="0.75" stroke-linecap="round"/>
+<polyline points="144.7,101.8 146.9,102.5 149.1,103.3 151.3,103.9 153.5,104.6 155.7,105.2 157.9,105.7 160.2,106.2 162.4,106.6 164.6,106.9 166.8,107.1 169.0,107.3 171.2,107.3 173.4,107.3 175.6,107.2 177.8,107.1 180.0,106.9 182.3,106.6 184.5,106.3 186.7,106.0 188.9,105.6 191.1,105.3 193.3,104.9 195.5,104.5 197.7,104.1" fill="none" stroke="#f5a524" stroke-width="1.6" stroke-opacity="0.38" stroke-linecap="round"/>
+<polyline points="144.7,97.3 146.9,98.2 149.1,99.1 151.3,99.9 153.5,100.7 155.7,101.4 157.9,102.0 160.2,102.6 162.4,103.1 164.6,103.4 166.8,103.7 169.0,103.9 171.2,104.0 173.4,104.0 175.6,103.9 177.8,103.7 180.0,103.5 182.3,103.2 184.5,102.8 186.7,102.4 188.9,102.0 191.1,101.5 193.3,101.0 195.5,100.6 197.7,100.2" fill="none" stroke="#f5a524" stroke-width="1.6" stroke-opacity="0.34" stroke-linecap="round"/>
+<polyline points="144.7,92.9 146.9,93.9 149.1,95.0 151.3,95.9 153.5,96.8 155.7,97.6 157.9,98.4 160.2,99.0 162.4,99.6 164.6,100.0 166.8,100.3 169.0,100.6 171.2,100.7 173.4,100.6 175.6,100.5 177.8,100.3 180.0,100.0 182.3,99.7 184.5,99.3 186.7,98.8 188.9,98.3 191.1,97.8 193.3,97.2 195.5,96.7 197.7,96.2" fill="none" stroke="#f5a524" stroke-width="1.6" stroke-opacity="0.31" stroke-linecap="round"/>
+<polyline points="144.7,88.5 146.9,89.6 149.1,90.8 151.3,91.9 153.5,92.9 155.7,93.9 157.9,94.7 160.2,95.5 162.4,96.1 164.6,96.6 166.8,97.0 169.0,97.2 171.2,97.3 173.4,97.3 175.6,97.2 177.8,97.0 180.0,96.6 182.3,96.2 184.5,95.7 186.7,95.2 188.9,94.6 191.1,94.0 193.3,93.4 195.5,92.8 197.7,92.2" fill="none" stroke="#f5a524" stroke-width="1.6" stroke-opacity="0.28" stroke-linecap="round"/>
+<polyline points="144.7,84.0 146.9,85.4 149.1,86.7 151.3,87.9 153.5,89.0 155.7,90.1 157.9,91.1 160.2,91.9 162.4,92.6 164.6,93.2 166.8,93.6 169.0,93.9 171.2,94.0 173.4,94.0 175.6,93.8 177.8,93.6 180.0,93.2 182.3,92.7 184.5,92.2 186.7,91.6 188.9,90.9 191.1,90.3 193.3,89.6 195.5,88.9 197.7,88.3" fill="none" stroke="#f5a524" stroke-width="1.6" stroke-opacity="0.24" stroke-linecap="round"/>
+<polyline points="144.7,79.6 146.9,81.1 149.1,82.5 151.3,83.9 153.5,85.2 155.7,86.3 157.9,87.4 160.2,88.3 162.4,89.1 164.6,89.7 166.8,90.2 169.0,90.5 171.2,90.6 173.4,90.6 175.6,90.5 177.8,90.2 180.0,89.8 182.3,89.3 184.5,88.7 186.7,88.0 188.9,87.3 191.1,86.5 193.3,85.7 195.5,85.0 197.7,84.3" fill="none" stroke="#f5a524" stroke-width="1.6" stroke-opacity="0.38" stroke-linecap="round"/>
+<polyline points="144.7,75.1 146.9,76.8 149.1,78.4 151.3,79.9 153.5,81.3 155.7,82.6 157.9,83.7 160.2,84.8 162.4,85.6 164.6,86.3 166.8,86.8 169.0,87.2 171.2,87.3 173.4,87.3 175.6,87.1 177.8,86.8 180.0,86.4 182.3,85.8 184.5,85.1 186.7,84.4 188.9,83.6 191.1,82.8 193.3,81.9 195.5,81.1 197.7,80.3" fill="none" stroke="#f5a524" stroke-width="1.6" stroke-opacity="0.31" stroke-linecap="round"/>
+<polyline points="144.7,70.7 146.9,72.5 149.1,74.2 151.3,75.9 153.5,77.4 155.7,78.8 157.9,80.1 160.2,81.2 162.4,82.1 164.6,82.9 166.8,83.4 169.0,83.8 171.2,84.0 173.4,84.0 175.6,83.8 177.8,83.4 180.0,82.9 182.3,82.3 184.5,81.6 186.7,80.8 188.9,79.9 191.1,79.0 193.3,78.1 195.5,77.2 197.7,76.3" fill="none" stroke="#f5a524" stroke-width="1.6" stroke-opacity="0.25" stroke-linecap="round"/>
+<polyline points="144.7,66.2 146.9,68.2 149.1,70.1 151.3,71.8 153.5,73.5 155.7,75.0 157.9,76.4 160.2,77.6 162.4,78.6 164.6,79.5 166.8,80.1 169.0,80.5 171.2,80.6 173.4,80.6 175.6,80.4 177.8,80.0 180.0,79.5 182.3,78.8 184.5,78.0 186.7,77.2 188.9,76.2 191.1,75.3 193.3,74.3 195.5,73.3 197.7,72.4" fill="none" stroke="#f5a524" stroke-width="1.6" stroke-opacity="0.19" stroke-linecap="round"/>
+<polyline points="144.7,61.8 146.9,63.9 149.1,65.9 151.3,67.8 153.5,69.6 155.7,71.3 157.9,72.8 160.2,74.1 162.4,75.2 164.6,76.0 166.8,76.7 169.0,77.1 171.2,77.3 173.4,77.3 175.6,77.1 177.8,76.7 180.0,76.1 182.3,75.4 184.5,74.5 186.7,73.6 188.9,72.6 191.1,71.5 193.3,70.4 195.5,69.4 197.7,68.4" fill="none" stroke="#f5a524" stroke-width="1.6" stroke-opacity="0.10" stroke-linecap="round"/>
+<circle cx="131.3" cy="30.7" r="0.9" fill="#f5a524" fill-opacity="0.38"/>
+<circle cx="135.8" cy="27.2" r="0.9" fill="#f5a524" fill-opacity="0.27"/>
+<circle cx="128.5" cy="18.0" r="0.9" fill="#f5a524" fill-opacity="0.34"/>
+<circle cx="131.2" cy="11.1" r="0.9" fill="#f5a524" fill-opacity="0.41"/>
+<circle cx="138.6" cy="33.7" r="0.9" fill="#f5a524" fill-opacity="0.47"/>
+<circle cx="130.2" cy="26.8" r="0.9" fill="#f5a524" fill-opacity="0.55"/>
+<circle cx="134.8" cy="22.2" r="0.9" fill="#f5a524" fill-opacity="0.48"/>
+<circle cx="129.1" cy="21.4" r="0.9" fill="#f5a524" fill-opacity="0.46"/>
+<circle cx="132.0" cy="53.1" r="0.9" fill="#f5a524" fill-opacity="0.55"/>
+<circle cx="134.1" cy="23.1" r="0.9" fill="#f5a524" fill-opacity="0.56"/>
+<circle cx="137.1" cy="14.3" r="0.9" fill="#f5a524" fill-opacity="0.39"/>
+<circle cx="138.2" cy="35.1" r="0.9" fill="#f5a524" fill-opacity="0.58"/>
+<circle cx="139.1" cy="50.2" r="0.9" fill="#f5a524" fill-opacity="0.30"/>
+<circle cx="131.0" cy="12.4" r="0.9" fill="#f5a524" fill-opacity="0.40"/>
+<circle cx="136.0" cy="41.3" r="0.9" fill="#f5a524" fill-opacity="0.43"/>
+<circle cx="133.1" cy="39.1" r="0.9" fill="#f5a524" fill-opacity="0.45"/>
+<circle cx="135.5" cy="15.1" r="0.9" fill="#f5a524" fill-opacity="0.49"/>
+<circle cx="139.7" cy="17.1" r="0.9" fill="#f5a524" fill-opacity="0.60"/>
+<circle cx="136.6" cy="47.3" r="0.9" fill="#f5a524" fill-opacity="0.55"/>
+<circle cx="140.2" cy="15.0" r="0.9" fill="#f5a524" fill-opacity="0.45"/>
+<circle cx="137.1" cy="45.2" r="0.9" fill="#f5a524" fill-opacity="0.54"/>
+<circle cx="135.4" cy="42.0" r="0.9" fill="#f5a524" fill-opacity="0.27"/>
+<circle cx="138.8" cy="11.3" r="0.9" fill="#f5a524" fill-opacity="0.28"/>
+<circle cx="138.2" cy="36.5" r="0.9" fill="#f5a524" fill-opacity="0.30"/>
+<circle cx="132.0" cy="21.0" r="0.9" fill="#f5a524" fill-opacity="0.56"/>
+<circle cx="128.9" cy="27.7" r="0.9" fill="#f5a524" fill-opacity="0.27"/>
+<circle cx="137.2" cy="40.0" r="0.9" fill="#f5a524" fill-opacity="0.56"/>
+<circle cx="140.4" cy="32.4" r="0.9" fill="#f5a524" fill-opacity="0.60"/>
+<circle cx="132.2" cy="51.1" r="0.9" fill="#f5a524" fill-opacity="0.46"/>
+<circle cx="128.7" cy="45.8" r="0.9" fill="#f5a524" fill-opacity="0.39"/>
+<circle cx="135.8" cy="47.6" r="0.9" fill="#f5a524" fill-opacity="0.26"/>
+<circle cx="139.0" cy="40.7" r="0.9" fill="#f5a524" fill-opacity="0.59"/>
+<circle cx="139.3" cy="38.0" r="0.9" fill="#f5a524" fill-opacity="0.41"/>
+<circle cx="134.7" cy="26.4" r="0.9" fill="#f5a524" fill-opacity="0.46"/>
+<circle cx="135.2" cy="27.4" r="0.9" fill="#f5a524" fill-opacity="0.58"/>
+<circle cx="134.6" cy="35.6" r="0.9" fill="#f5a524" fill-opacity="0.50"/>
+<circle cx="131.3" cy="41.3" r="0.9" fill="#f5a524" fill-opacity="0.59"/>
+<circle cx="134.7" cy="30.5" r="0.9" fill="#f5a524" fill-opacity="0.25"/>
+<circle cx="133.4" cy="29.2" r="0.9" fill="#f5a524" fill-opacity="0.26"/>
+<circle cx="135.9" cy="26.9" r="0.9" fill="#f5a524" fill-opacity="0.27"/>
+<circle cx="136.0" cy="34.1" r="0.9" fill="#f5a524" fill-opacity="0.49"/>
+<circle cx="132.7" cy="23.6" r="0.9" fill="#f5a524" fill-opacity="0.51"/>
+<circle cx="128.6" cy="51.8" r="0.9" fill="#f5a524" fill-opacity="0.49"/>
+<circle cx="140.2" cy="43.5" r="0.9" fill="#f5a524" fill-opacity="0.41"/>
+<circle cx="135.6" cy="40.5" r="0.9" fill="#f5a524" fill-opacity="0.38"/>
+<circle cx="132.2" cy="38.3" r="0.9" fill="#f5a524" fill-opacity="0.46"/>
+<circle cx="132.0" cy="38.0" r="0.9" fill="#f5a524" fill-opacity="0.52"/>
+<circle cx="128.7" cy="29.6" r="0.9" fill="#f5a524" fill-opacity="0.51"/>
+<circle cx="132.2" cy="44.7" r="0.9" fill="#f5a524" fill-opacity="0.53"/>
+<circle cx="131.3" cy="46.2" r="0.9" fill="#f5a524" fill-opacity="0.40"/>
+<circle cx="136.9" cy="50.0" r="0.9" fill="#f5a524" fill-opacity="0.36"/>
+<circle cx="132.4" cy="18.1" r="0.9" fill="#f5a524" fill-opacity="0.40"/>
+<circle cx="138.8" cy="47.0" r="0.9" fill="#f5a524" fill-opacity="0.37"/>
+<circle cx="136.3" cy="15.9" r="0.9" fill="#f5a524" fill-opacity="0.41"/>
+<circle cx="131.1" cy="49.1" r="0.9" fill="#f5a524" fill-opacity="0.44"/>
+<circle cx="130.7" cy="19.3" r="0.9" fill="#f5a524" fill-opacity="0.54"/>
+<circle cx="130.6" cy="42.3" r="0.9" fill="#f5a524" fill-opacity="0.53"/>
+<circle cx="136.2" cy="19.3" r="0.9" fill="#f5a524" fill-opacity="0.37"/>
+<circle cx="129.9" cy="41.7" r="0.9" fill="#f5a524" fill-opacity="0.53"/>
+<circle cx="131.7" cy="39.3" r="0.9" fill="#f5a524" fill-opacity="0.40"/>
+<circle cx="133.5" cy="36.6" r="0.9" fill="#f5a524" fill-opacity="0.57"/>
+<circle cx="130.3" cy="54.2" r="0.9" fill="#f5a524" fill-opacity="0.58"/>
+<circle cx="139.1" cy="11.5" r="0.9" fill="#f5a524" fill-opacity="0.40"/>
+<circle cx="140.0" cy="14.1" r="0.9" fill="#f5a524" fill-opacity="0.33"/>
+<circle cx="137.5" cy="18.0" r="0.9" fill="#f5a524" fill-opacity="0.48"/>
+<circle cx="134.7" cy="41.8" r="0.9" fill="#f5a524" fill-opacity="0.37"/>
+<circle cx="131.1" cy="51.4" r="0.9" fill="#f5a524" fill-opacity="0.46"/>
+<circle cx="131.9" cy="19.2" r="0.9" fill="#f5a524" fill-opacity="0.27"/>
+<circle cx="139.4" cy="24.2" r="0.9" fill="#f5a524" fill-opacity="0.57"/>
+<circle cx="139.3" cy="15.3" r="0.9" fill="#f5a524" fill-opacity="0.45"/></svg><div class="af-eqlab"><b>A clean voice</b><br>recorded in a quiet studio</div></div>
+      <span class="af-op">+</span>
+      <div class="af-panel"><svg viewBox="0 0 220 132" width="250" height="150" role="img"><rect x="0.5" y="0.5" width="219" height="131" rx="8" fill="#0f0f0c" stroke="rgba(255,255,255,.14)"/><rect x="8" y="108.9" width="204" height="12.8" fill="#38bdf8" fill-opacity="0.30"/>
+<line x1="8" x2="212" y1="120.5" y2="120.5" stroke="#38bdf8" stroke-width="2" stroke-opacity="0.75"/>
+<line x1="8" x2="212" y1="117.0" y2="117.0" stroke="#38bdf8" stroke-width="2" stroke-opacity="0.75"/>
+<line x1="8" x2="212" y1="113.6" y2="113.6" stroke="#38bdf8" stroke-width="2" stroke-opacity="0.75"/>
+<circle cx="38.8" cy="108.8" r="0.8" fill="#38bdf8" fill-opacity="0.35"/>
+<circle cx="117.3" cy="123.0" r="0.8" fill="#38bdf8" fill-opacity="0.26"/>
+<circle cx="111.5" cy="123.3" r="0.8" fill="#38bdf8" fill-opacity="0.16"/>
+<circle cx="22.3" cy="98.2" r="0.8" fill="#38bdf8" fill-opacity="0.18"/>
+<circle cx="176.7" cy="99.2" r="0.8" fill="#38bdf8" fill-opacity="0.19"/>
+<circle cx="136.0" cy="116.2" r="0.8" fill="#38bdf8" fill-opacity="0.43"/>
+<circle cx="88.9" cy="80.9" r="0.8" fill="#38bdf8" fill-opacity="0.44"/>
+<circle cx="183.1" cy="123.5" r="0.8" fill="#38bdf8" fill-opacity="0.24"/>
+<circle cx="32.0" cy="120.4" r="0.8" fill="#38bdf8" fill-opacity="0.24"/>
+<circle cx="44.9" cy="43.5" r="0.8" fill="#38bdf8" fill-opacity="0.32"/>
+<circle cx="84.0" cy="72.2" r="0.8" fill="#38bdf8" fill-opacity="0.31"/>
+<circle cx="20.2" cy="123.2" r="0.8" fill="#38bdf8" fill-opacity="0.21"/>
+<circle cx="95.2" cy="66.0" r="0.8" fill="#38bdf8" fill-opacity="0.24"/>
+<circle cx="100.4" cy="79.7" r="0.8" fill="#38bdf8" fill-opacity="0.24"/>
+<circle cx="150.6" cy="47.4" r="0.8" fill="#38bdf8" fill-opacity="0.22"/>
+<circle cx="115.1" cy="81.2" r="0.8" fill="#38bdf8" fill-opacity="0.41"/>
+<circle cx="66.7" cy="58.3" r="0.8" fill="#38bdf8" fill-opacity="0.44"/>
+<circle cx="93.3" cy="121.5" r="0.8" fill="#38bdf8" fill-opacity="0.38"/>
+<circle cx="107.7" cy="120.1" r="0.8" fill="#38bdf8" fill-opacity="0.16"/>
+<circle cx="164.0" cy="67.9" r="0.8" fill="#38bdf8" fill-opacity="0.32"/>
+<circle cx="72.0" cy="32.7" r="0.8" fill="#38bdf8" fill-opacity="0.36"/>
+<circle cx="126.3" cy="78.5" r="0.8" fill="#38bdf8" fill-opacity="0.29"/>
+<circle cx="200.7" cy="39.3" r="0.8" fill="#38bdf8" fill-opacity="0.29"/>
+<circle cx="20.4" cy="68.5" r="0.8" fill="#38bdf8" fill-opacity="0.36"/>
+<circle cx="210.6" cy="71.0" r="0.8" fill="#38bdf8" fill-opacity="0.40"/>
+<circle cx="86.7" cy="111.9" r="0.8" fill="#38bdf8" fill-opacity="0.35"/>
+<circle cx="102.2" cy="123.9" r="0.8" fill="#38bdf8" fill-opacity="0.20"/>
+<circle cx="20.0" cy="121.6" r="0.8" fill="#38bdf8" fill-opacity="0.38"/>
+<circle cx="58.5" cy="121.1" r="0.8" fill="#38bdf8" fill-opacity="0.27"/>
+<circle cx="24.4" cy="33.5" r="0.8" fill="#38bdf8" fill-opacity="0.28"/>
+<circle cx="188.2" cy="84.5" r="0.8" fill="#38bdf8" fill-opacity="0.40"/>
+<circle cx="64.8" cy="34.8" r="0.8" fill="#38bdf8" fill-opacity="0.27"/>
+<circle cx="188.4" cy="105.7" r="0.8" fill="#38bdf8" fill-opacity="0.44"/>
+<circle cx="43.9" cy="120.1" r="0.8" fill="#38bdf8" fill-opacity="0.22"/>
+<circle cx="106.9" cy="115.6" r="0.8" fill="#38bdf8" fill-opacity="0.33"/>
+<circle cx="8.8" cy="113.5" r="0.8" fill="#38bdf8" fill-opacity="0.28"/>
+<circle cx="123.5" cy="104.7" r="0.8" fill="#38bdf8" fill-opacity="0.44"/>
+<circle cx="113.2" cy="64.4" r="0.8" fill="#38bdf8" fill-opacity="0.34"/>
+<circle cx="19.0" cy="66.6" r="0.8" fill="#38bdf8" fill-opacity="0.42"/>
+<circle cx="186.4" cy="49.8" r="0.8" fill="#38bdf8" fill-opacity="0.39"/>
+<circle cx="89.4" cy="102.5" r="0.8" fill="#38bdf8" fill-opacity="0.18"/>
+<circle cx="20.7" cy="72.9" r="0.8" fill="#38bdf8" fill-opacity="0.17"/>
+<circle cx="41.1" cy="117.1" r="0.8" fill="#38bdf8" fill-opacity="0.25"/>
+<circle cx="8.0" cy="123.4" r="0.8" fill="#38bdf8" fill-opacity="0.20"/>
+<circle cx="82.2" cy="122.1" r="0.8" fill="#38bdf8" fill-opacity="0.16"/>
+<circle cx="133.3" cy="32.9" r="0.8" fill="#38bdf8" fill-opacity="0.19"/>
+<circle cx="78.9" cy="114.3" r="0.8" fill="#38bdf8" fill-opacity="0.26"/>
+<circle cx="181.2" cy="121.3" r="0.8" fill="#38bdf8" fill-opacity="0.45"/>
+<circle cx="106.7" cy="94.7" r="0.8" fill="#38bdf8" fill-opacity="0.18"/>
+<circle cx="77.9" cy="122.1" r="0.8" fill="#38bdf8" fill-opacity="0.23"/>
+<circle cx="40.9" cy="41.3" r="0.8" fill="#38bdf8" fill-opacity="0.16"/>
+<circle cx="115.8" cy="18.0" r="0.8" fill="#38bdf8" fill-opacity="0.19"/>
+<circle cx="13.5" cy="85.3" r="0.8" fill="#38bdf8" fill-opacity="0.31"/>
+<circle cx="184.1" cy="12.5" r="0.8" fill="#38bdf8" fill-opacity="0.36"/>
+<circle cx="82.8" cy="113.7" r="0.8" fill="#38bdf8" fill-opacity="0.20"/>
+<circle cx="116.6" cy="51.2" r="0.8" fill="#38bdf8" fill-opacity="0.38"/>
+<circle cx="53.5" cy="108.3" r="0.8" fill="#38bdf8" fill-opacity="0.39"/>
+<circle cx="181.9" cy="11.1" r="0.8" fill="#38bdf8" fill-opacity="0.39"/>
+<circle cx="158.9" cy="43.1" r="0.8" fill="#38bdf8" fill-opacity="0.22"/>
+<circle cx="80.5" cy="88.5" r="0.8" fill="#38bdf8" fill-opacity="0.16"/>
+<circle cx="65.0" cy="123.8" r="0.8" fill="#38bdf8" fill-opacity="0.23"/>
+<circle cx="203.1" cy="64.1" r="0.8" fill="#38bdf8" fill-opacity="0.28"/>
+<circle cx="209.6" cy="20.8" r="0.8" fill="#38bdf8" fill-opacity="0.44"/>
+<circle cx="53.0" cy="105.1" r="0.8" fill="#38bdf8" fill-opacity="0.22"/>
+<circle cx="49.7" cy="117.8" r="0.8" fill="#38bdf8" fill-opacity="0.34"/>
+<circle cx="179.4" cy="28.0" r="0.8" fill="#38bdf8" fill-opacity="0.29"/>
+<circle cx="171.1" cy="70.1" r="0.8" fill="#38bdf8" fill-opacity="0.18"/>
+<circle cx="193.6" cy="69.0" r="0.8" fill="#38bdf8" fill-opacity="0.38"/>
+<circle cx="105.5" cy="54.9" r="0.8" fill="#38bdf8" fill-opacity="0.20"/>
+<circle cx="75.8" cy="48.3" r="0.8" fill="#38bdf8" fill-opacity="0.39"/>
+<circle cx="88.8" cy="13.9" r="0.8" fill="#38bdf8" fill-opacity="0.27"/>
+<circle cx="155.9" cy="18.9" r="0.8" fill="#38bdf8" fill-opacity="0.20"/>
+<circle cx="38.8" cy="121.2" r="0.8" fill="#38bdf8" fill-opacity="0.42"/>
+<circle cx="37.8" cy="45.2" r="0.8" fill="#38bdf8" fill-opacity="0.40"/>
+<circle cx="142.1" cy="12.1" r="0.8" fill="#38bdf8" fill-opacity="0.26"/>
+<circle cx="34.7" cy="84.6" r="0.8" fill="#38bdf8" fill-opacity="0.15"/>
+<circle cx="140.5" cy="14.0" r="0.8" fill="#38bdf8" fill-opacity="0.31"/>
+<circle cx="96.5" cy="21.5" r="0.8" fill="#38bdf8" fill-opacity="0.41"/>
+<circle cx="51.1" cy="41.7" r="0.8" fill="#38bdf8" fill-opacity="0.23"/>
+<circle cx="57.1" cy="111.3" r="0.8" fill="#38bdf8" fill-opacity="0.33"/>
+<circle cx="93.5" cy="113.8" r="0.8" fill="#38bdf8" fill-opacity="0.19"/>
+<circle cx="80.2" cy="26.1" r="0.8" fill="#38bdf8" fill-opacity="0.29"/>
+<circle cx="192.5" cy="80.0" r="0.8" fill="#38bdf8" fill-opacity="0.28"/>
+<circle cx="110.3" cy="24.6" r="0.8" fill="#38bdf8" fill-opacity="0.31"/>
+<circle cx="11.8" cy="87.8" r="0.8" fill="#38bdf8" fill-opacity="0.28"/>
+<circle cx="8.8" cy="118.5" r="0.8" fill="#38bdf8" fill-opacity="0.39"/>
+<circle cx="104.6" cy="119.1" r="0.8" fill="#38bdf8" fill-opacity="0.37"/>
+<circle cx="74.5" cy="83.6" r="0.8" fill="#38bdf8" fill-opacity="0.31"/>
+<circle cx="168.0" cy="83.7" r="0.8" fill="#38bdf8" fill-opacity="0.18"/>
+<circle cx="58.7" cy="83.1" r="0.8" fill="#38bdf8" fill-opacity="0.23"/>
+<circle cx="111.6" cy="51.1" r="0.8" fill="#38bdf8" fill-opacity="0.32"/>
+<circle cx="194.1" cy="53.2" r="0.8" fill="#38bdf8" fill-opacity="0.28"/>
+<circle cx="111.1" cy="76.0" r="0.8" fill="#38bdf8" fill-opacity="0.30"/>
+<circle cx="100.3" cy="64.1" r="0.8" fill="#38bdf8" fill-opacity="0.31"/>
+<circle cx="200.1" cy="93.3" r="0.8" fill="#38bdf8" fill-opacity="0.36"/>
+<circle cx="200.2" cy="32.5" r="0.8" fill="#38bdf8" fill-opacity="0.23"/>
+<circle cx="200.4" cy="83.2" r="0.8" fill="#38bdf8" fill-opacity="0.40"/>
+<circle cx="32.8" cy="120.8" r="0.8" fill="#38bdf8" fill-opacity="0.28"/>
+<circle cx="57.1" cy="123.0" r="0.8" fill="#38bdf8" fill-opacity="0.17"/>
+<circle cx="167.9" cy="67.7" r="0.8" fill="#38bdf8" fill-opacity="0.42"/>
+<circle cx="154.1" cy="120.0" r="0.8" fill="#38bdf8" fill-opacity="0.35"/>
+<circle cx="188.1" cy="120.5" r="0.8" fill="#38bdf8" fill-opacity="0.44"/>
+<circle cx="202.3" cy="116.4" r="0.8" fill="#38bdf8" fill-opacity="0.27"/>
+<circle cx="209.9" cy="92.2" r="0.8" fill="#38bdf8" fill-opacity="0.40"/>
+<circle cx="96.0" cy="119.6" r="0.8" fill="#38bdf8" fill-opacity="0.30"/>
+<circle cx="47.9" cy="107.4" r="0.8" fill="#38bdf8" fill-opacity="0.25"/>
+<circle cx="12.0" cy="59.4" r="0.8" fill="#38bdf8" fill-opacity="0.32"/>
+<circle cx="11.7" cy="97.5" r="0.8" fill="#38bdf8" fill-opacity="0.25"/>
+<circle cx="112.5" cy="74.4" r="0.8" fill="#38bdf8" fill-opacity="0.17"/>
+<circle cx="168.8" cy="11.1" r="0.8" fill="#38bdf8" fill-opacity="0.44"/>
+<circle cx="62.2" cy="122.0" r="0.8" fill="#38bdf8" fill-opacity="0.16"/>
+<circle cx="63.2" cy="50.0" r="0.8" fill="#38bdf8" fill-opacity="0.19"/>
+<circle cx="193.9" cy="99.4" r="0.8" fill="#38bdf8" fill-opacity="0.40"/>
+<circle cx="38.5" cy="113.8" r="0.8" fill="#38bdf8" fill-opacity="0.43"/>
+<circle cx="150.9" cy="81.7" r="0.8" fill="#38bdf8" fill-opacity="0.18"/>
+<circle cx="148.4" cy="123.3" r="0.8" fill="#38bdf8" fill-opacity="0.28"/>
+<circle cx="199.4" cy="123.0" r="0.8" fill="#38bdf8" fill-opacity="0.34"/>
+<circle cx="25.1" cy="46.1" r="0.8" fill="#38bdf8" fill-opacity="0.41"/>
+<circle cx="184.0" cy="123.1" r="0.8" fill="#38bdf8" fill-opacity="0.29"/>
+<circle cx="120.8" cy="107.4" r="0.8" fill="#38bdf8" fill-opacity="0.43"/>
+<circle cx="34.4" cy="113.2" r="0.8" fill="#38bdf8" fill-opacity="0.31"/>
+<circle cx="30.3" cy="115.2" r="0.8" fill="#38bdf8" fill-opacity="0.20"/>
+<circle cx="49.2" cy="123.5" r="0.8" fill="#38bdf8" fill-opacity="0.24"/>
+<circle cx="162.9" cy="110.3" r="0.8" fill="#38bdf8" fill-opacity="0.24"/>
+<circle cx="44.3" cy="90.7" r="0.8" fill="#38bdf8" fill-opacity="0.25"/>
+<circle cx="59.1" cy="123.9" r="0.8" fill="#38bdf8" fill-opacity="0.15"/>
+<circle cx="120.4" cy="57.7" r="0.8" fill="#38bdf8" fill-opacity="0.21"/>
+<circle cx="198.7" cy="93.7" r="0.8" fill="#38bdf8" fill-opacity="0.18"/>
+<circle cx="96.2" cy="43.0" r="0.8" fill="#38bdf8" fill-opacity="0.30"/>
+<circle cx="88.2" cy="40.2" r="0.8" fill="#38bdf8" fill-opacity="0.30"/>
+<circle cx="208.4" cy="64.9" r="0.8" fill="#38bdf8" fill-opacity="0.25"/>
+<circle cx="152.2" cy="40.6" r="0.8" fill="#38bdf8" fill-opacity="0.34"/>
+<circle cx="78.9" cy="101.2" r="0.8" fill="#38bdf8" fill-opacity="0.17"/>
+<circle cx="22.4" cy="121.1" r="0.8" fill="#38bdf8" fill-opacity="0.37"/>
+<circle cx="41.3" cy="114.0" r="0.8" fill="#38bdf8" fill-opacity="0.18"/>
+<circle cx="185.6" cy="39.0" r="0.8" fill="#38bdf8" fill-opacity="0.35"/>
+<circle cx="57.4" cy="112.1" r="0.8" fill="#38bdf8" fill-opacity="0.24"/>
+<circle cx="40.1" cy="95.4" r="0.8" fill="#38bdf8" fill-opacity="0.28"/>
+<circle cx="204.2" cy="113.5" r="0.8" fill="#38bdf8" fill-opacity="0.44"/>
+<circle cx="57.9" cy="84.8" r="0.8" fill="#38bdf8" fill-opacity="0.44"/>
+<circle cx="80.7" cy="109.9" r="0.8" fill="#38bdf8" fill-opacity="0.15"/>
+<circle cx="104.8" cy="103.5" r="0.8" fill="#38bdf8" fill-opacity="0.30"/>
+<circle cx="111.0" cy="117.5" r="0.8" fill="#38bdf8" fill-opacity="0.15"/>
+<circle cx="26.3" cy="113.4" r="0.8" fill="#38bdf8" fill-opacity="0.27"/>
+<circle cx="12.6" cy="123.6" r="0.8" fill="#38bdf8" fill-opacity="0.24"/>
+<circle cx="127.5" cy="115.6" r="0.8" fill="#38bdf8" fill-opacity="0.31"/>
+<circle cx="142.1" cy="54.8" r="0.8" fill="#38bdf8" fill-opacity="0.36"/>
+<circle cx="87.5" cy="32.0" r="0.8" fill="#38bdf8" fill-opacity="0.25"/>
+<circle cx="38.5" cy="11.2" r="0.8" fill="#38bdf8" fill-opacity="0.37"/>
+<circle cx="16.9" cy="71.6" r="0.8" fill="#38bdf8" fill-opacity="0.40"/>
+<circle cx="136.0" cy="29.6" r="0.8" fill="#38bdf8" fill-opacity="0.37"/>
+<circle cx="36.4" cy="44.2" r="0.8" fill="#38bdf8" fill-opacity="0.31"/>
+<circle cx="178.3" cy="90.2" r="0.8" fill="#38bdf8" fill-opacity="0.39"/>
+<circle cx="127.1" cy="41.7" r="0.8" fill="#38bdf8" fill-opacity="0.42"/>
+<circle cx="149.4" cy="65.6" r="0.8" fill="#38bdf8" fill-opacity="0.22"/>
+<circle cx="35.2" cy="123.8" r="0.8" fill="#38bdf8" fill-opacity="0.26"/>
+<circle cx="178.5" cy="122.0" r="0.8" fill="#38bdf8" fill-opacity="0.32"/>
+<circle cx="135.8" cy="73.8" r="0.8" fill="#38bdf8" fill-opacity="0.35"/>
+<circle cx="8.7" cy="92.0" r="0.8" fill="#38bdf8" fill-opacity="0.39"/>
+<circle cx="110.6" cy="55.2" r="0.8" fill="#38bdf8" fill-opacity="0.31"/>
+<circle cx="21.5" cy="69.2" r="0.8" fill="#38bdf8" fill-opacity="0.37"/>
+<circle cx="23.2" cy="114.3" r="0.8" fill="#38bdf8" fill-opacity="0.23"/>
+<circle cx="49.9" cy="58.3" r="0.8" fill="#38bdf8" fill-opacity="0.37"/>
+<circle cx="108.8" cy="13.0" r="0.8" fill="#38bdf8" fill-opacity="0.26"/>
+<circle cx="147.5" cy="93.2" r="0.8" fill="#38bdf8" fill-opacity="0.38"/>
+<circle cx="139.1" cy="75.4" r="0.8" fill="#38bdf8" fill-opacity="0.17"/>
+<circle cx="59.8" cy="120.3" r="0.8" fill="#38bdf8" fill-opacity="0.37"/>
+<circle cx="123.8" cy="110.4" r="0.8" fill="#38bdf8" fill-opacity="0.15"/>
+<circle cx="62.8" cy="123.3" r="0.8" fill="#38bdf8" fill-opacity="0.35"/>
+<circle cx="145.8" cy="64.2" r="0.8" fill="#38bdf8" fill-opacity="0.24"/>
+<circle cx="102.8" cy="88.7" r="0.8" fill="#38bdf8" fill-opacity="0.29"/>
+<circle cx="190.3" cy="121.5" r="0.8" fill="#38bdf8" fill-opacity="0.21"/>
+<circle cx="199.0" cy="12.5" r="0.8" fill="#38bdf8" fill-opacity="0.16"/>
+<circle cx="175.3" cy="95.4" r="0.8" fill="#38bdf8" fill-opacity="0.44"/>
+<circle cx="62.8" cy="96.5" r="0.8" fill="#38bdf8" fill-opacity="0.21"/>
+<circle cx="51.0" cy="19.1" r="0.8" fill="#38bdf8" fill-opacity="0.32"/>
+<circle cx="114.9" cy="120.6" r="0.8" fill="#38bdf8" fill-opacity="0.44"/>
+<circle cx="175.3" cy="120.9" r="0.8" fill="#38bdf8" fill-opacity="0.30"/>
+<circle cx="151.5" cy="30.5" r="0.8" fill="#38bdf8" fill-opacity="0.22"/>
+<circle cx="107.2" cy="28.5" r="0.8" fill="#38bdf8" fill-opacity="0.16"/>
+<circle cx="108.3" cy="124.0" r="0.8" fill="#38bdf8" fill-opacity="0.29"/>
+<circle cx="36.7" cy="110.6" r="0.8" fill="#38bdf8" fill-opacity="0.25"/>
+<circle cx="179.4" cy="109.4" r="0.8" fill="#38bdf8" fill-opacity="0.15"/>
+<circle cx="179.2" cy="54.8" r="0.8" fill="#38bdf8" fill-opacity="0.19"/>
+<circle cx="153.5" cy="22.9" r="0.8" fill="#38bdf8" fill-opacity="0.42"/>
+<circle cx="83.9" cy="111.5" r="0.8" fill="#38bdf8" fill-opacity="0.27"/>
+<circle cx="128.2" cy="8.3" r="0.8" fill="#38bdf8" fill-opacity="0.26"/>
+<circle cx="64.1" cy="98.8" r="0.8" fill="#38bdf8" fill-opacity="0.16"/>
+<circle cx="178.3" cy="122.1" r="0.8" fill="#38bdf8" fill-opacity="0.24"/>
+<circle cx="58.9" cy="21.1" r="0.8" fill="#38bdf8" fill-opacity="0.23"/>
+<circle cx="46.7" cy="89.4" r="0.8" fill="#38bdf8" fill-opacity="0.26"/>
+<circle cx="188.4" cy="17.0" r="0.8" fill="#38bdf8" fill-opacity="0.39"/>
+<circle cx="194.3" cy="73.4" r="0.8" fill="#38bdf8" fill-opacity="0.43"/>
+<circle cx="154.8" cy="84.6" r="0.8" fill="#38bdf8" fill-opacity="0.16"/>
+<circle cx="100.0" cy="57.8" r="0.8" fill="#38bdf8" fill-opacity="0.38"/>
+<circle cx="66.4" cy="71.4" r="0.8" fill="#38bdf8" fill-opacity="0.16"/>
+<circle cx="34.0" cy="22.8" r="0.8" fill="#38bdf8" fill-opacity="0.29"/>
+<circle cx="68.7" cy="107.0" r="0.8" fill="#38bdf8" fill-opacity="0.37"/>
+<circle cx="61.1" cy="12.9" r="0.8" fill="#38bdf8" fill-opacity="0.35"/>
+<circle cx="121.7" cy="110.7" r="0.8" fill="#38bdf8" fill-opacity="0.27"/>
+<circle cx="41.0" cy="119.4" r="0.8" fill="#38bdf8" fill-opacity="0.21"/>
+<circle cx="109.4" cy="26.9" r="0.8" fill="#38bdf8" fill-opacity="0.22"/>
+<circle cx="211.3" cy="26.8" r="0.8" fill="#38bdf8" fill-opacity="0.28"/>
+<circle cx="47.3" cy="120.6" r="0.8" fill="#38bdf8" fill-opacity="0.18"/>
+<circle cx="26.6" cy="107.2" r="0.8" fill="#38bdf8" fill-opacity="0.22"/>
+<circle cx="124.2" cy="113.9" r="0.8" fill="#38bdf8" fill-opacity="0.42"/>
+<circle cx="92.2" cy="54.9" r="0.8" fill="#38bdf8" fill-opacity="0.27"/>
+<circle cx="84.9" cy="87.7" r="0.8" fill="#38bdf8" fill-opacity="0.25"/>
+<circle cx="64.6" cy="123.2" r="0.8" fill="#38bdf8" fill-opacity="0.44"/>
+<circle cx="110.7" cy="121.2" r="0.8" fill="#38bdf8" fill-opacity="0.34"/>
+<circle cx="52.1" cy="35.0" r="0.8" fill="#38bdf8" fill-opacity="0.23"/>
+<circle cx="89.6" cy="114.5" r="0.8" fill="#38bdf8" fill-opacity="0.28"/>
+<circle cx="181.1" cy="17.4" r="0.8" fill="#38bdf8" fill-opacity="0.41"/>
+<circle cx="14.6" cy="123.9" r="0.8" fill="#38bdf8" fill-opacity="0.36"/>
+<circle cx="104.5" cy="28.9" r="0.8" fill="#38bdf8" fill-opacity="0.33"/>
+<circle cx="87.9" cy="124.0" r="0.8" fill="#38bdf8" fill-opacity="0.43"/>
+<circle cx="182.5" cy="41.8" r="0.8" fill="#38bdf8" fill-opacity="0.44"/>
+<circle cx="30.2" cy="114.5" r="0.8" fill="#38bdf8" fill-opacity="0.20"/>
+<circle cx="147.1" cy="88.0" r="0.8" fill="#38bdf8" fill-opacity="0.43"/>
+<circle cx="140.1" cy="59.5" r="0.8" fill="#38bdf8" fill-opacity="0.38"/>
+<circle cx="120.5" cy="95.6" r="0.8" fill="#38bdf8" fill-opacity="0.16"/>
+<circle cx="55.4" cy="49.4" r="0.8" fill="#38bdf8" fill-opacity="0.43"/>
+<circle cx="70.0" cy="71.2" r="0.8" fill="#38bdf8" fill-opacity="0.19"/>
+<circle cx="137.8" cy="114.3" r="0.8" fill="#38bdf8" fill-opacity="0.36"/>
+<circle cx="22.4" cy="121.7" r="0.8" fill="#38bdf8" fill-opacity="0.31"/>
+<circle cx="87.2" cy="80.1" r="0.8" fill="#38bdf8" fill-opacity="0.22"/>
+<circle cx="10.1" cy="77.6" r="0.8" fill="#38bdf8" fill-opacity="0.24"/>
+<circle cx="203.6" cy="95.3" r="0.8" fill="#38bdf8" fill-opacity="0.34"/>
+<circle cx="105.0" cy="31.1" r="0.8" fill="#38bdf8" fill-opacity="0.22"/>
+<circle cx="204.0" cy="114.6" r="0.8" fill="#38bdf8" fill-opacity="0.36"/>
+<circle cx="12.4" cy="110.1" r="0.8" fill="#38bdf8" fill-opacity="0.30"/>
+<circle cx="93.7" cy="66.9" r="0.8" fill="#38bdf8" fill-opacity="0.23"/>
+<circle cx="196.7" cy="68.0" r="0.8" fill="#38bdf8" fill-opacity="0.22"/>
+<circle cx="77.0" cy="123.7" r="0.8" fill="#38bdf8" fill-opacity="0.28"/>
+<circle cx="48.4" cy="65.7" r="0.8" fill="#38bdf8" fill-opacity="0.39"/>
+<circle cx="111.0" cy="56.7" r="0.8" fill="#38bdf8" fill-opacity="0.21"/>
+<circle cx="71.6" cy="14.2" r="0.8" fill="#38bdf8" fill-opacity="0.40"/>
+<circle cx="53.2" cy="115.7" r="0.8" fill="#38bdf8" fill-opacity="0.38"/>
+<circle cx="202.2" cy="111.1" r="0.8" fill="#38bdf8" fill-opacity="0.30"/>
+<circle cx="53.6" cy="118.3" r="0.8" fill="#38bdf8" fill-opacity="0.28"/>
+<circle cx="201.5" cy="68.3" r="0.8" fill="#38bdf8" fill-opacity="0.19"/>
+<circle cx="51.4" cy="102.4" r="0.8" fill="#38bdf8" fill-opacity="0.44"/>
+<circle cx="18.6" cy="120.5" r="0.8" fill="#38bdf8" fill-opacity="0.17"/>
+<circle cx="191.2" cy="102.4" r="0.8" fill="#38bdf8" fill-opacity="0.42"/>
+<circle cx="211.5" cy="57.7" r="0.8" fill="#38bdf8" fill-opacity="0.43"/>
+<circle cx="45.8" cy="108.3" r="0.8" fill="#38bdf8" fill-opacity="0.43"/>
+<circle cx="14.5" cy="55.5" r="0.8" fill="#38bdf8" fill-opacity="0.35"/>
+<circle cx="84.3" cy="103.8" r="0.8" fill="#38bdf8" fill-opacity="0.25"/>
+<circle cx="8.6" cy="119.3" r="0.8" fill="#38bdf8" fill-opacity="0.23"/>
+<circle cx="202.9" cy="106.3" r="0.8" fill="#38bdf8" fill-opacity="0.19"/>
+<circle cx="50.3" cy="15.4" r="0.8" fill="#38bdf8" fill-opacity="0.26"/>
+<circle cx="175.7" cy="42.6" r="0.8" fill="#38bdf8" fill-opacity="0.28"/>
+<circle cx="104.6" cy="123.5" r="0.8" fill="#38bdf8" fill-opacity="0.26"/>
+<circle cx="47.4" cy="24.3" r="0.8" fill="#38bdf8" fill-opacity="0.26"/>
+<circle cx="14.2" cy="28.6" r="0.8" fill="#38bdf8" fill-opacity="0.27"/>
+<circle cx="164.4" cy="44.3" r="0.8" fill="#38bdf8" fill-opacity="0.16"/>
+<circle cx="20.8" cy="123.7" r="0.8" fill="#38bdf8" fill-opacity="0.43"/>
+<circle cx="160.4" cy="113.9" r="0.8" fill="#38bdf8" fill-opacity="0.42"/>
+<circle cx="63.6" cy="107.4" r="0.8" fill="#38bdf8" fill-opacity="0.44"/>
+<circle cx="61.5" cy="75.4" r="0.8" fill="#38bdf8" fill-opacity="0.36"/></svg><div class="af-eqlab"><b>A fan</b><br>recorded on its own</div></div>
+      <span class="af-op">=</span>
+      <div class="af-panel"><svg viewBox="0 0 220 132" width="250" height="150" role="img"><rect x="0.5" y="0.5" width="219" height="131" rx="8" fill="#0f0f0c" stroke="rgba(255,255,255,.14)"/><rect x="8" y="108.9" width="204" height="12.8" fill="#38bdf8" fill-opacity="0.30"/>
+<line x1="8" x2="212" y1="120.5" y2="120.5" stroke="#38bdf8" stroke-width="2" stroke-opacity="0.75"/>
+<line x1="8" x2="212" y1="117.0" y2="117.0" stroke="#38bdf8" stroke-width="2" stroke-opacity="0.75"/>
+<line x1="8" x2="212" y1="113.6" y2="113.6" stroke="#38bdf8" stroke-width="2" stroke-opacity="0.75"/>
+<circle cx="38.8" cy="108.8" r="0.8" fill="#38bdf8" fill-opacity="0.35"/>
+<circle cx="117.3" cy="123.0" r="0.8" fill="#38bdf8" fill-opacity="0.26"/>
+<circle cx="111.5" cy="123.3" r="0.8" fill="#38bdf8" fill-opacity="0.16"/>
+<circle cx="22.3" cy="98.2" r="0.8" fill="#38bdf8" fill-opacity="0.18"/>
+<circle cx="176.7" cy="99.2" r="0.8" fill="#38bdf8" fill-opacity="0.19"/>
+<circle cx="136.0" cy="116.2" r="0.8" fill="#38bdf8" fill-opacity="0.43"/>
+<circle cx="88.9" cy="80.9" r="0.8" fill="#38bdf8" fill-opacity="0.44"/>
+<circle cx="183.1" cy="123.5" r="0.8" fill="#38bdf8" fill-opacity="0.24"/>
+<circle cx="32.0" cy="120.4" r="0.8" fill="#38bdf8" fill-opacity="0.24"/>
+<circle cx="44.9" cy="43.5" r="0.8" fill="#38bdf8" fill-opacity="0.32"/>
+<circle cx="84.0" cy="72.2" r="0.8" fill="#38bdf8" fill-opacity="0.31"/>
+<circle cx="20.2" cy="123.2" r="0.8" fill="#38bdf8" fill-opacity="0.21"/>
+<circle cx="95.2" cy="66.0" r="0.8" fill="#38bdf8" fill-opacity="0.24"/>
+<circle cx="100.4" cy="79.7" r="0.8" fill="#38bdf8" fill-opacity="0.24"/>
+<circle cx="150.6" cy="47.4" r="0.8" fill="#38bdf8" fill-opacity="0.22"/>
+<circle cx="115.1" cy="81.2" r="0.8" fill="#38bdf8" fill-opacity="0.41"/>
+<circle cx="66.7" cy="58.3" r="0.8" fill="#38bdf8" fill-opacity="0.44"/>
+<circle cx="93.3" cy="121.5" r="0.8" fill="#38bdf8" fill-opacity="0.38"/>
+<circle cx="107.7" cy="120.1" r="0.8" fill="#38bdf8" fill-opacity="0.16"/>
+<circle cx="164.0" cy="67.9" r="0.8" fill="#38bdf8" fill-opacity="0.32"/>
+<circle cx="72.0" cy="32.7" r="0.8" fill="#38bdf8" fill-opacity="0.36"/>
+<circle cx="126.3" cy="78.5" r="0.8" fill="#38bdf8" fill-opacity="0.29"/>
+<circle cx="200.7" cy="39.3" r="0.8" fill="#38bdf8" fill-opacity="0.29"/>
+<circle cx="20.4" cy="68.5" r="0.8" fill="#38bdf8" fill-opacity="0.36"/>
+<circle cx="210.6" cy="71.0" r="0.8" fill="#38bdf8" fill-opacity="0.40"/>
+<circle cx="86.7" cy="111.9" r="0.8" fill="#38bdf8" fill-opacity="0.35"/>
+<circle cx="102.2" cy="123.9" r="0.8" fill="#38bdf8" fill-opacity="0.20"/>
+<circle cx="20.0" cy="121.6" r="0.8" fill="#38bdf8" fill-opacity="0.38"/>
+<circle cx="58.5" cy="121.1" r="0.8" fill="#38bdf8" fill-opacity="0.27"/>
+<circle cx="24.4" cy="33.5" r="0.8" fill="#38bdf8" fill-opacity="0.28"/>
+<circle cx="188.2" cy="84.5" r="0.8" fill="#38bdf8" fill-opacity="0.40"/>
+<circle cx="64.8" cy="34.8" r="0.8" fill="#38bdf8" fill-opacity="0.27"/>
+<circle cx="188.4" cy="105.7" r="0.8" fill="#38bdf8" fill-opacity="0.44"/>
+<circle cx="43.9" cy="120.1" r="0.8" fill="#38bdf8" fill-opacity="0.22"/>
+<circle cx="106.9" cy="115.6" r="0.8" fill="#38bdf8" fill-opacity="0.33"/>
+<circle cx="8.8" cy="113.5" r="0.8" fill="#38bdf8" fill-opacity="0.28"/>
+<circle cx="123.5" cy="104.7" r="0.8" fill="#38bdf8" fill-opacity="0.44"/>
+<circle cx="113.2" cy="64.4" r="0.8" fill="#38bdf8" fill-opacity="0.34"/>
+<circle cx="19.0" cy="66.6" r="0.8" fill="#38bdf8" fill-opacity="0.42"/>
+<circle cx="186.4" cy="49.8" r="0.8" fill="#38bdf8" fill-opacity="0.39"/>
+<circle cx="89.4" cy="102.5" r="0.8" fill="#38bdf8" fill-opacity="0.18"/>
+<circle cx="20.7" cy="72.9" r="0.8" fill="#38bdf8" fill-opacity="0.17"/>
+<circle cx="41.1" cy="117.1" r="0.8" fill="#38bdf8" fill-opacity="0.25"/>
+<circle cx="8.0" cy="123.4" r="0.8" fill="#38bdf8" fill-opacity="0.20"/>
+<circle cx="82.2" cy="122.1" r="0.8" fill="#38bdf8" fill-opacity="0.16"/>
+<circle cx="133.3" cy="32.9" r="0.8" fill="#38bdf8" fill-opacity="0.19"/>
+<circle cx="78.9" cy="114.3" r="0.8" fill="#38bdf8" fill-opacity="0.26"/>
+<circle cx="181.2" cy="121.3" r="0.8" fill="#38bdf8" fill-opacity="0.45"/>
+<circle cx="106.7" cy="94.7" r="0.8" fill="#38bdf8" fill-opacity="0.18"/>
+<circle cx="77.9" cy="122.1" r="0.8" fill="#38bdf8" fill-opacity="0.23"/>
+<circle cx="40.9" cy="41.3" r="0.8" fill="#38bdf8" fill-opacity="0.16"/>
+<circle cx="115.8" cy="18.0" r="0.8" fill="#38bdf8" fill-opacity="0.19"/>
+<circle cx="13.5" cy="85.3" r="0.8" fill="#38bdf8" fill-opacity="0.31"/>
+<circle cx="184.1" cy="12.5" r="0.8" fill="#38bdf8" fill-opacity="0.36"/>
+<circle cx="82.8" cy="113.7" r="0.8" fill="#38bdf8" fill-opacity="0.20"/>
+<circle cx="116.6" cy="51.2" r="0.8" fill="#38bdf8" fill-opacity="0.38"/>
+<circle cx="53.5" cy="108.3" r="0.8" fill="#38bdf8" fill-opacity="0.39"/>
+<circle cx="181.9" cy="11.1" r="0.8" fill="#38bdf8" fill-opacity="0.39"/>
+<circle cx="158.9" cy="43.1" r="0.8" fill="#38bdf8" fill-opacity="0.22"/>
+<circle cx="80.5" cy="88.5" r="0.8" fill="#38bdf8" fill-opacity="0.16"/>
+<circle cx="65.0" cy="123.8" r="0.8" fill="#38bdf8" fill-opacity="0.23"/>
+<circle cx="203.1" cy="64.1" r="0.8" fill="#38bdf8" fill-opacity="0.28"/>
+<circle cx="209.6" cy="20.8" r="0.8" fill="#38bdf8" fill-opacity="0.44"/>
+<circle cx="53.0" cy="105.1" r="0.8" fill="#38bdf8" fill-opacity="0.22"/>
+<circle cx="49.7" cy="117.8" r="0.8" fill="#38bdf8" fill-opacity="0.34"/>
+<circle cx="179.4" cy="28.0" r="0.8" fill="#38bdf8" fill-opacity="0.29"/>
+<circle cx="171.1" cy="70.1" r="0.8" fill="#38bdf8" fill-opacity="0.18"/>
+<circle cx="193.6" cy="69.0" r="0.8" fill="#38bdf8" fill-opacity="0.38"/>
+<circle cx="105.5" cy="54.9" r="0.8" fill="#38bdf8" fill-opacity="0.20"/>
+<circle cx="75.8" cy="48.3" r="0.8" fill="#38bdf8" fill-opacity="0.39"/>
+<circle cx="88.8" cy="13.9" r="0.8" fill="#38bdf8" fill-opacity="0.27"/>
+<circle cx="155.9" cy="18.9" r="0.8" fill="#38bdf8" fill-opacity="0.20"/>
+<circle cx="38.8" cy="121.2" r="0.8" fill="#38bdf8" fill-opacity="0.42"/>
+<circle cx="37.8" cy="45.2" r="0.8" fill="#38bdf8" fill-opacity="0.40"/>
+<circle cx="142.1" cy="12.1" r="0.8" fill="#38bdf8" fill-opacity="0.26"/>
+<circle cx="34.7" cy="84.6" r="0.8" fill="#38bdf8" fill-opacity="0.15"/>
+<circle cx="140.5" cy="14.0" r="0.8" fill="#38bdf8" fill-opacity="0.31"/>
+<circle cx="96.5" cy="21.5" r="0.8" fill="#38bdf8" fill-opacity="0.41"/>
+<circle cx="51.1" cy="41.7" r="0.8" fill="#38bdf8" fill-opacity="0.23"/>
+<circle cx="57.1" cy="111.3" r="0.8" fill="#38bdf8" fill-opacity="0.33"/>
+<circle cx="93.5" cy="113.8" r="0.8" fill="#38bdf8" fill-opacity="0.19"/>
+<circle cx="80.2" cy="26.1" r="0.8" fill="#38bdf8" fill-opacity="0.29"/>
+<circle cx="192.5" cy="80.0" r="0.8" fill="#38bdf8" fill-opacity="0.28"/>
+<circle cx="110.3" cy="24.6" r="0.8" fill="#38bdf8" fill-opacity="0.31"/>
+<circle cx="11.8" cy="87.8" r="0.8" fill="#38bdf8" fill-opacity="0.28"/>
+<circle cx="8.8" cy="118.5" r="0.8" fill="#38bdf8" fill-opacity="0.39"/>
+<circle cx="104.6" cy="119.1" r="0.8" fill="#38bdf8" fill-opacity="0.37"/>
+<circle cx="74.5" cy="83.6" r="0.8" fill="#38bdf8" fill-opacity="0.31"/>
+<circle cx="168.0" cy="83.7" r="0.8" fill="#38bdf8" fill-opacity="0.18"/>
+<circle cx="58.7" cy="83.1" r="0.8" fill="#38bdf8" fill-opacity="0.23"/>
+<circle cx="111.6" cy="51.1" r="0.8" fill="#38bdf8" fill-opacity="0.32"/>
+<circle cx="194.1" cy="53.2" r="0.8" fill="#38bdf8" fill-opacity="0.28"/>
+<circle cx="111.1" cy="76.0" r="0.8" fill="#38bdf8" fill-opacity="0.30"/>
+<circle cx="100.3" cy="64.1" r="0.8" fill="#38bdf8" fill-opacity="0.31"/>
+<circle cx="200.1" cy="93.3" r="0.8" fill="#38bdf8" fill-opacity="0.36"/>
+<circle cx="200.2" cy="32.5" r="0.8" fill="#38bdf8" fill-opacity="0.23"/>
+<circle cx="200.4" cy="83.2" r="0.8" fill="#38bdf8" fill-opacity="0.40"/>
+<circle cx="32.8" cy="120.8" r="0.8" fill="#38bdf8" fill-opacity="0.28"/>
+<circle cx="57.1" cy="123.0" r="0.8" fill="#38bdf8" fill-opacity="0.17"/>
+<circle cx="167.9" cy="67.7" r="0.8" fill="#38bdf8" fill-opacity="0.42"/>
+<circle cx="154.1" cy="120.0" r="0.8" fill="#38bdf8" fill-opacity="0.35"/>
+<circle cx="188.1" cy="120.5" r="0.8" fill="#38bdf8" fill-opacity="0.44"/>
+<circle cx="202.3" cy="116.4" r="0.8" fill="#38bdf8" fill-opacity="0.27"/>
+<circle cx="209.9" cy="92.2" r="0.8" fill="#38bdf8" fill-opacity="0.40"/>
+<circle cx="96.0" cy="119.6" r="0.8" fill="#38bdf8" fill-opacity="0.30"/>
+<circle cx="47.9" cy="107.4" r="0.8" fill="#38bdf8" fill-opacity="0.25"/>
+<circle cx="12.0" cy="59.4" r="0.8" fill="#38bdf8" fill-opacity="0.32"/>
+<circle cx="11.7" cy="97.5" r="0.8" fill="#38bdf8" fill-opacity="0.25"/>
+<circle cx="112.5" cy="74.4" r="0.8" fill="#38bdf8" fill-opacity="0.17"/>
+<circle cx="168.8" cy="11.1" r="0.8" fill="#38bdf8" fill-opacity="0.44"/>
+<circle cx="62.2" cy="122.0" r="0.8" fill="#38bdf8" fill-opacity="0.16"/>
+<circle cx="63.2" cy="50.0" r="0.8" fill="#38bdf8" fill-opacity="0.19"/>
+<circle cx="193.9" cy="99.4" r="0.8" fill="#38bdf8" fill-opacity="0.40"/>
+<circle cx="38.5" cy="113.8" r="0.8" fill="#38bdf8" fill-opacity="0.43"/>
+<circle cx="150.9" cy="81.7" r="0.8" fill="#38bdf8" fill-opacity="0.18"/>
+<circle cx="148.4" cy="123.3" r="0.8" fill="#38bdf8" fill-opacity="0.28"/>
+<circle cx="199.4" cy="123.0" r="0.8" fill="#38bdf8" fill-opacity="0.34"/>
+<circle cx="25.1" cy="46.1" r="0.8" fill="#38bdf8" fill-opacity="0.41"/>
+<circle cx="184.0" cy="123.1" r="0.8" fill="#38bdf8" fill-opacity="0.29"/>
+<circle cx="120.8" cy="107.4" r="0.8" fill="#38bdf8" fill-opacity="0.43"/>
+<circle cx="34.4" cy="113.2" r="0.8" fill="#38bdf8" fill-opacity="0.31"/>
+<circle cx="30.3" cy="115.2" r="0.8" fill="#38bdf8" fill-opacity="0.20"/>
+<circle cx="49.2" cy="123.5" r="0.8" fill="#38bdf8" fill-opacity="0.24"/>
+<circle cx="162.9" cy="110.3" r="0.8" fill="#38bdf8" fill-opacity="0.24"/>
+<circle cx="44.3" cy="90.7" r="0.8" fill="#38bdf8" fill-opacity="0.25"/>
+<circle cx="59.1" cy="123.9" r="0.8" fill="#38bdf8" fill-opacity="0.15"/>
+<circle cx="120.4" cy="57.7" r="0.8" fill="#38bdf8" fill-opacity="0.21"/>
+<circle cx="198.7" cy="93.7" r="0.8" fill="#38bdf8" fill-opacity="0.18"/>
+<circle cx="96.2" cy="43.0" r="0.8" fill="#38bdf8" fill-opacity="0.30"/>
+<circle cx="88.2" cy="40.2" r="0.8" fill="#38bdf8" fill-opacity="0.30"/>
+<circle cx="208.4" cy="64.9" r="0.8" fill="#38bdf8" fill-opacity="0.25"/>
+<circle cx="152.2" cy="40.6" r="0.8" fill="#38bdf8" fill-opacity="0.34"/>
+<circle cx="78.9" cy="101.2" r="0.8" fill="#38bdf8" fill-opacity="0.17"/>
+<circle cx="22.4" cy="121.1" r="0.8" fill="#38bdf8" fill-opacity="0.37"/>
+<circle cx="41.3" cy="114.0" r="0.8" fill="#38bdf8" fill-opacity="0.18"/>
+<circle cx="185.6" cy="39.0" r="0.8" fill="#38bdf8" fill-opacity="0.35"/>
+<circle cx="57.4" cy="112.1" r="0.8" fill="#38bdf8" fill-opacity="0.24"/>
+<circle cx="40.1" cy="95.4" r="0.8" fill="#38bdf8" fill-opacity="0.28"/>
+<circle cx="204.2" cy="113.5" r="0.8" fill="#38bdf8" fill-opacity="0.44"/>
+<circle cx="57.9" cy="84.8" r="0.8" fill="#38bdf8" fill-opacity="0.44"/>
+<circle cx="80.7" cy="109.9" r="0.8" fill="#38bdf8" fill-opacity="0.15"/>
+<circle cx="104.8" cy="103.5" r="0.8" fill="#38bdf8" fill-opacity="0.30"/>
+<circle cx="111.0" cy="117.5" r="0.8" fill="#38bdf8" fill-opacity="0.15"/>
+<circle cx="26.3" cy="113.4" r="0.8" fill="#38bdf8" fill-opacity="0.27"/>
+<circle cx="12.6" cy="123.6" r="0.8" fill="#38bdf8" fill-opacity="0.24"/>
+<circle cx="127.5" cy="115.6" r="0.8" fill="#38bdf8" fill-opacity="0.31"/>
+<circle cx="142.1" cy="54.8" r="0.8" fill="#38bdf8" fill-opacity="0.36"/>
+<circle cx="87.5" cy="32.0" r="0.8" fill="#38bdf8" fill-opacity="0.25"/>
+<circle cx="38.5" cy="11.2" r="0.8" fill="#38bdf8" fill-opacity="0.37"/>
+<circle cx="16.9" cy="71.6" r="0.8" fill="#38bdf8" fill-opacity="0.40"/>
+<circle cx="136.0" cy="29.6" r="0.8" fill="#38bdf8" fill-opacity="0.37"/>
+<circle cx="36.4" cy="44.2" r="0.8" fill="#38bdf8" fill-opacity="0.31"/>
+<circle cx="178.3" cy="90.2" r="0.8" fill="#38bdf8" fill-opacity="0.39"/>
+<circle cx="127.1" cy="41.7" r="0.8" fill="#38bdf8" fill-opacity="0.42"/>
+<circle cx="149.4" cy="65.6" r="0.8" fill="#38bdf8" fill-opacity="0.22"/>
+<circle cx="35.2" cy="123.8" r="0.8" fill="#38bdf8" fill-opacity="0.26"/>
+<circle cx="178.5" cy="122.0" r="0.8" fill="#38bdf8" fill-opacity="0.32"/>
+<circle cx="135.8" cy="73.8" r="0.8" fill="#38bdf8" fill-opacity="0.35"/>
+<circle cx="8.7" cy="92.0" r="0.8" fill="#38bdf8" fill-opacity="0.39"/>
+<circle cx="110.6" cy="55.2" r="0.8" fill="#38bdf8" fill-opacity="0.31"/>
+<circle cx="21.5" cy="69.2" r="0.8" fill="#38bdf8" fill-opacity="0.37"/>
+<circle cx="23.2" cy="114.3" r="0.8" fill="#38bdf8" fill-opacity="0.23"/>
+<circle cx="49.9" cy="58.3" r="0.8" fill="#38bdf8" fill-opacity="0.37"/>
+<circle cx="108.8" cy="13.0" r="0.8" fill="#38bdf8" fill-opacity="0.26"/>
+<circle cx="147.5" cy="93.2" r="0.8" fill="#38bdf8" fill-opacity="0.38"/>
+<circle cx="139.1" cy="75.4" r="0.8" fill="#38bdf8" fill-opacity="0.17"/>
+<circle cx="59.8" cy="120.3" r="0.8" fill="#38bdf8" fill-opacity="0.37"/>
+<circle cx="123.8" cy="110.4" r="0.8" fill="#38bdf8" fill-opacity="0.15"/>
+<circle cx="62.8" cy="123.3" r="0.8" fill="#38bdf8" fill-opacity="0.35"/>
+<circle cx="145.8" cy="64.2" r="0.8" fill="#38bdf8" fill-opacity="0.24"/>
+<circle cx="102.8" cy="88.7" r="0.8" fill="#38bdf8" fill-opacity="0.29"/>
+<circle cx="190.3" cy="121.5" r="0.8" fill="#38bdf8" fill-opacity="0.21"/>
+<circle cx="199.0" cy="12.5" r="0.8" fill="#38bdf8" fill-opacity="0.16"/>
+<circle cx="175.3" cy="95.4" r="0.8" fill="#38bdf8" fill-opacity="0.44"/>
+<circle cx="62.8" cy="96.5" r="0.8" fill="#38bdf8" fill-opacity="0.21"/>
+<circle cx="51.0" cy="19.1" r="0.8" fill="#38bdf8" fill-opacity="0.32"/>
+<circle cx="114.9" cy="120.6" r="0.8" fill="#38bdf8" fill-opacity="0.44"/>
+<circle cx="175.3" cy="120.9" r="0.8" fill="#38bdf8" fill-opacity="0.30"/>
+<circle cx="151.5" cy="30.5" r="0.8" fill="#38bdf8" fill-opacity="0.22"/>
+<circle cx="107.2" cy="28.5" r="0.8" fill="#38bdf8" fill-opacity="0.16"/>
+<circle cx="108.3" cy="124.0" r="0.8" fill="#38bdf8" fill-opacity="0.29"/>
+<circle cx="36.7" cy="110.6" r="0.8" fill="#38bdf8" fill-opacity="0.25"/>
+<circle cx="179.4" cy="109.4" r="0.8" fill="#38bdf8" fill-opacity="0.15"/>
+<circle cx="179.2" cy="54.8" r="0.8" fill="#38bdf8" fill-opacity="0.19"/>
+<circle cx="153.5" cy="22.9" r="0.8" fill="#38bdf8" fill-opacity="0.42"/>
+<circle cx="83.9" cy="111.5" r="0.8" fill="#38bdf8" fill-opacity="0.27"/>
+<circle cx="128.2" cy="8.3" r="0.8" fill="#38bdf8" fill-opacity="0.26"/>
+<circle cx="64.1" cy="98.8" r="0.8" fill="#38bdf8" fill-opacity="0.16"/>
+<circle cx="178.3" cy="122.1" r="0.8" fill="#38bdf8" fill-opacity="0.24"/>
+<circle cx="58.9" cy="21.1" r="0.8" fill="#38bdf8" fill-opacity="0.23"/>
+<circle cx="46.7" cy="89.4" r="0.8" fill="#38bdf8" fill-opacity="0.26"/>
+<circle cx="188.4" cy="17.0" r="0.8" fill="#38bdf8" fill-opacity="0.39"/>
+<circle cx="194.3" cy="73.4" r="0.8" fill="#38bdf8" fill-opacity="0.43"/>
+<circle cx="154.8" cy="84.6" r="0.8" fill="#38bdf8" fill-opacity="0.16"/>
+<circle cx="100.0" cy="57.8" r="0.8" fill="#38bdf8" fill-opacity="0.38"/>
+<circle cx="66.4" cy="71.4" r="0.8" fill="#38bdf8" fill-opacity="0.16"/>
+<circle cx="34.0" cy="22.8" r="0.8" fill="#38bdf8" fill-opacity="0.29"/>
+<circle cx="68.7" cy="107.0" r="0.8" fill="#38bdf8" fill-opacity="0.37"/>
+<circle cx="61.1" cy="12.9" r="0.8" fill="#38bdf8" fill-opacity="0.35"/>
+<circle cx="121.7" cy="110.7" r="0.8" fill="#38bdf8" fill-opacity="0.27"/>
+<circle cx="41.0" cy="119.4" r="0.8" fill="#38bdf8" fill-opacity="0.21"/>
+<circle cx="109.4" cy="26.9" r="0.8" fill="#38bdf8" fill-opacity="0.22"/>
+<circle cx="211.3" cy="26.8" r="0.8" fill="#38bdf8" fill-opacity="0.28"/>
+<circle cx="47.3" cy="120.6" r="0.8" fill="#38bdf8" fill-opacity="0.18"/>
+<circle cx="26.6" cy="107.2" r="0.8" fill="#38bdf8" fill-opacity="0.22"/>
+<circle cx="124.2" cy="113.9" r="0.8" fill="#38bdf8" fill-opacity="0.42"/>
+<circle cx="92.2" cy="54.9" r="0.8" fill="#38bdf8" fill-opacity="0.27"/>
+<circle cx="84.9" cy="87.7" r="0.8" fill="#38bdf8" fill-opacity="0.25"/>
+<circle cx="64.6" cy="123.2" r="0.8" fill="#38bdf8" fill-opacity="0.44"/>
+<circle cx="110.7" cy="121.2" r="0.8" fill="#38bdf8" fill-opacity="0.34"/>
+<circle cx="52.1" cy="35.0" r="0.8" fill="#38bdf8" fill-opacity="0.23"/>
+<circle cx="89.6" cy="114.5" r="0.8" fill="#38bdf8" fill-opacity="0.28"/>
+<circle cx="181.1" cy="17.4" r="0.8" fill="#38bdf8" fill-opacity="0.41"/>
+<circle cx="14.6" cy="123.9" r="0.8" fill="#38bdf8" fill-opacity="0.36"/>
+<circle cx="104.5" cy="28.9" r="0.8" fill="#38bdf8" fill-opacity="0.33"/>
+<circle cx="87.9" cy="124.0" r="0.8" fill="#38bdf8" fill-opacity="0.43"/>
+<circle cx="182.5" cy="41.8" r="0.8" fill="#38bdf8" fill-opacity="0.44"/>
+<circle cx="30.2" cy="114.5" r="0.8" fill="#38bdf8" fill-opacity="0.20"/>
+<circle cx="147.1" cy="88.0" r="0.8" fill="#38bdf8" fill-opacity="0.43"/>
+<circle cx="140.1" cy="59.5" r="0.8" fill="#38bdf8" fill-opacity="0.38"/>
+<circle cx="120.5" cy="95.6" r="0.8" fill="#38bdf8" fill-opacity="0.16"/>
+<circle cx="55.4" cy="49.4" r="0.8" fill="#38bdf8" fill-opacity="0.43"/>
+<circle cx="70.0" cy="71.2" r="0.8" fill="#38bdf8" fill-opacity="0.19"/>
+<circle cx="137.8" cy="114.3" r="0.8" fill="#38bdf8" fill-opacity="0.36"/>
+<circle cx="22.4" cy="121.7" r="0.8" fill="#38bdf8" fill-opacity="0.31"/>
+<circle cx="87.2" cy="80.1" r="0.8" fill="#38bdf8" fill-opacity="0.22"/>
+<circle cx="10.1" cy="77.6" r="0.8" fill="#38bdf8" fill-opacity="0.24"/>
+<circle cx="203.6" cy="95.3" r="0.8" fill="#38bdf8" fill-opacity="0.34"/>
+<circle cx="105.0" cy="31.1" r="0.8" fill="#38bdf8" fill-opacity="0.22"/>
+<circle cx="204.0" cy="114.6" r="0.8" fill="#38bdf8" fill-opacity="0.36"/>
+<circle cx="12.4" cy="110.1" r="0.8" fill="#38bdf8" fill-opacity="0.30"/>
+<circle cx="93.7" cy="66.9" r="0.8" fill="#38bdf8" fill-opacity="0.23"/>
+<circle cx="196.7" cy="68.0" r="0.8" fill="#38bdf8" fill-opacity="0.22"/>
+<circle cx="77.0" cy="123.7" r="0.8" fill="#38bdf8" fill-opacity="0.28"/>
+<circle cx="48.4" cy="65.7" r="0.8" fill="#38bdf8" fill-opacity="0.39"/>
+<circle cx="111.0" cy="56.7" r="0.8" fill="#38bdf8" fill-opacity="0.21"/>
+<circle cx="71.6" cy="14.2" r="0.8" fill="#38bdf8" fill-opacity="0.40"/>
+<circle cx="53.2" cy="115.7" r="0.8" fill="#38bdf8" fill-opacity="0.38"/>
+<circle cx="202.2" cy="111.1" r="0.8" fill="#38bdf8" fill-opacity="0.30"/>
+<circle cx="53.6" cy="118.3" r="0.8" fill="#38bdf8" fill-opacity="0.28"/>
+<circle cx="201.5" cy="68.3" r="0.8" fill="#38bdf8" fill-opacity="0.19"/>
+<circle cx="51.4" cy="102.4" r="0.8" fill="#38bdf8" fill-opacity="0.44"/>
+<circle cx="18.6" cy="120.5" r="0.8" fill="#38bdf8" fill-opacity="0.17"/>
+<circle cx="191.2" cy="102.4" r="0.8" fill="#38bdf8" fill-opacity="0.42"/>
+<circle cx="211.5" cy="57.7" r="0.8" fill="#38bdf8" fill-opacity="0.43"/>
+<circle cx="45.8" cy="108.3" r="0.8" fill="#38bdf8" fill-opacity="0.43"/>
+<circle cx="14.5" cy="55.5" r="0.8" fill="#38bdf8" fill-opacity="0.35"/>
+<circle cx="84.3" cy="103.8" r="0.8" fill="#38bdf8" fill-opacity="0.25"/>
+<circle cx="8.6" cy="119.3" r="0.8" fill="#38bdf8" fill-opacity="0.23"/>
+<circle cx="202.9" cy="106.3" r="0.8" fill="#38bdf8" fill-opacity="0.19"/>
+<circle cx="50.3" cy="15.4" r="0.8" fill="#38bdf8" fill-opacity="0.26"/>
+<circle cx="175.7" cy="42.6" r="0.8" fill="#38bdf8" fill-opacity="0.28"/>
+<circle cx="104.6" cy="123.5" r="0.8" fill="#38bdf8" fill-opacity="0.26"/>
+<circle cx="47.4" cy="24.3" r="0.8" fill="#38bdf8" fill-opacity="0.26"/>
+<circle cx="14.2" cy="28.6" r="0.8" fill="#38bdf8" fill-opacity="0.27"/>
+<circle cx="164.4" cy="44.3" r="0.8" fill="#38bdf8" fill-opacity="0.16"/>
+<circle cx="20.8" cy="123.7" r="0.8" fill="#38bdf8" fill-opacity="0.43"/>
+<circle cx="160.4" cy="113.9" r="0.8" fill="#38bdf8" fill-opacity="0.42"/>
+<circle cx="63.6" cy="107.4" r="0.8" fill="#38bdf8" fill-opacity="0.44"/>
+<circle cx="61.5" cy="75.4" r="0.8" fill="#38bdf8" fill-opacity="0.36"/><polyline points="20.2,117.8 22.2,117.7 24.1,117.6 26.1,117.6 28.1,117.5 30.0,117.5 32.0,117.4 33.9,117.4 35.9,117.4 37.8,117.4 39.8,117.4 41.7,117.5 43.7,117.5 45.7,117.5 47.6,117.6 49.6,117.7 51.5,117.7 53.5,117.8 55.4,117.9 57.4,117.9 59.3,118.0 61.3,118.1 63.2,118.1 65.2,118.2 67.2,118.3" fill="none" stroke="#f5a524" stroke-width="1.6" stroke-opacity="0.94" stroke-linecap="round"/>
+<polyline points="20.2,111.6 22.2,111.5 24.1,111.3 26.1,111.1 28.1,111.0 30.0,110.9 32.0,110.9 33.9,110.8 35.9,110.8 37.8,110.8 39.8,110.9 41.7,110.9 43.7,111.0 45.7,111.1 47.6,111.2 49.6,111.3 51.5,111.4 53.5,111.6 55.4,111.7 57.4,111.9 59.3,112.0 61.3,112.2 63.2,112.3 65.2,112.4 67.2,112.5" fill="none" stroke="#f5a524" stroke-width="1.6" stroke-opacity="0.88" stroke-linecap="round"/>
+<polyline points="20.2,105.5 22.2,105.2 24.1,104.9 26.1,104.7 28.1,104.5 30.0,104.4 32.0,104.3 33.9,104.3 35.9,104.2 37.8,104.2 39.8,104.3 41.7,104.4 43.7,104.5 45.7,104.6 47.6,104.8 49.6,105.0 51.5,105.2 53.5,105.4 55.4,105.6 57.4,105.8 59.3,106.0 61.3,106.2 63.2,106.4 65.2,106.6 67.2,106.8" fill="none" stroke="#f5a524" stroke-width="1.6" stroke-opacity="0.81" stroke-linecap="round"/>
+<polyline points="20.2,99.3 22.2,98.9 24.1,98.6 26.1,98.3 28.1,98.1 30.0,97.9 32.0,97.8 33.9,97.7 35.9,97.6 37.8,97.7 39.8,97.7 41.7,97.8 43.7,98.0 45.7,98.2 47.6,98.4 49.6,98.6 51.5,98.9 53.5,99.2 55.4,99.5 57.4,99.7 59.3,100.0 61.3,100.3 63.2,100.6 65.2,100.8 67.2,101.1" fill="none" stroke="#f5a524" stroke-width="1.6" stroke-opacity="0.75" stroke-linecap="round"/>
+<polyline points="20.2,93.1 22.2,92.6 24.1,92.2 26.1,91.9 28.1,91.6 30.0,91.4 32.0,91.2 33.9,91.1 35.9,91.1 37.8,91.1 39.8,91.2 41.7,91.3 43.7,91.5 45.7,91.7 47.6,92.0 49.6,92.3 51.5,92.6 53.5,93.0 55.4,93.3 57.4,93.7 59.3,94.0 61.3,94.4 63.2,94.7 65.2,95.0 67.2,95.3" fill="none" stroke="#f5a524" stroke-width="1.6" stroke-opacity="0.38" stroke-linecap="round"/>
+<polyline points="20.2,86.9 22.2,86.4 24.1,85.9 26.1,85.4 28.1,85.1 30.0,84.8 32.0,84.6 33.9,84.5 35.9,84.5 37.8,84.5 39.8,84.6 41.7,84.8 43.7,85.0 45.7,85.3 47.6,85.6 49.6,85.9 51.5,86.3 53.5,86.8 55.4,87.2 57.4,87.6 59.3,88.0 61.3,88.5 63.2,88.9 65.2,89.2 67.2,89.6" fill="none" stroke="#f5a524" stroke-width="1.6" stroke-opacity="0.34" stroke-linecap="round"/>
+<polyline points="20.2,80.7 22.2,80.1 24.1,79.5 26.1,79.0 28.1,78.6 30.0,78.3 32.0,78.1 33.9,77.9 35.9,77.9 37.8,77.9 39.8,78.0 41.7,78.2 43.7,78.5 45.7,78.8 47.6,79.2 49.6,79.6 51.5,80.1 53.5,80.5 55.4,81.0 57.4,81.6 59.3,82.1 61.3,82.5 63.2,83.0 65.2,83.4 67.2,83.8" fill="none" stroke="#f5a524" stroke-width="1.6" stroke-opacity="0.31" stroke-linecap="round"/>
+<polyline points="20.2,74.5 22.2,73.8 24.1,73.2 26.1,72.6 28.1,72.1 30.0,71.8 32.0,71.5 33.9,71.3 35.9,71.3 37.8,71.3 39.8,71.5 41.7,71.7 43.7,72.0 45.7,72.3 47.6,72.8 49.6,73.3 51.5,73.8 53.5,74.3 55.4,74.9 57.4,75.5 59.3,76.1 61.3,76.6 63.2,77.2 65.2,77.7 67.2,78.1" fill="none" stroke="#f5a524" stroke-width="1.6" stroke-opacity="0.28" stroke-linecap="round"/>
+<polyline points="20.2,68.4 22.2,67.5 24.1,66.8 26.1,66.2 28.1,65.6 30.0,65.2 32.0,64.9 33.9,64.8 35.9,64.7 37.8,64.7 39.8,64.9 41.7,65.1 43.7,65.5 45.7,65.9 47.6,66.4 49.6,66.9 51.5,67.5 53.5,68.1 55.4,68.8 57.4,69.4 59.3,70.1 61.3,70.7 63.2,71.3 65.2,71.9 67.2,72.4" fill="none" stroke="#f5a524" stroke-width="1.6" stroke-opacity="0.24" stroke-linecap="round"/>
+<polyline points="20.2,62.2 22.2,61.3 24.1,60.4 26.1,59.7 28.1,59.2 30.0,58.7 32.0,58.4 33.9,58.2 35.9,58.1 37.8,58.2 39.8,58.3 41.7,58.6 43.7,59.0 45.7,59.4 47.6,60.0 49.6,60.6 51.5,61.2 53.5,61.9 55.4,62.6 57.4,63.4 59.3,64.1 61.3,64.8 63.2,65.4 65.2,66.1 67.2,66.6" fill="none" stroke="#f5a524" stroke-width="1.6" stroke-opacity="0.38" stroke-linecap="round"/>
+<polyline points="20.2,56.0 22.2,55.0 24.1,54.1 26.1,53.3 28.1,52.7 30.0,52.2 32.0,51.8 33.9,51.6 35.9,51.5 37.8,51.6 39.8,51.8 41.7,52.1 43.7,52.5 45.7,53.0 47.6,53.6 49.6,54.2 51.5,55.0 53.5,55.7 55.4,56.5 57.4,57.3 59.3,58.1 61.3,58.9 63.2,59.6 65.2,60.3 67.2,60.9" fill="none" stroke="#f5a524" stroke-width="1.6" stroke-opacity="0.31" stroke-linecap="round"/>
+<polyline points="20.2,49.8 22.2,48.7 24.1,47.7 26.1,46.9 28.1,46.2 30.0,45.7 32.0,45.3 33.9,45.0 35.9,44.9 37.8,45.0 39.8,45.2 41.7,45.5 43.7,46.0 45.7,46.5 47.6,47.2 49.6,47.9 51.5,48.7 53.5,49.5 55.4,50.4 57.4,51.2 59.3,52.1 61.3,52.9 63.2,53.7 65.2,54.5 67.2,55.2" fill="none" stroke="#f5a524" stroke-width="1.6" stroke-opacity="0.25" stroke-linecap="round"/>
+<polyline points="20.2,43.6 22.2,42.4 24.1,41.4 26.1,40.5 28.1,39.7 30.0,39.1 32.0,38.7 33.9,38.4 35.9,38.3 37.8,38.4 39.8,38.6 41.7,39.0 43.7,39.5 45.7,40.1 47.6,40.8 49.6,41.6 51.5,42.4 53.5,43.3 55.4,44.2 57.4,45.2 59.3,46.1 61.3,47.0 63.2,47.9 65.2,48.7 67.2,49.4" fill="none" stroke="#f5a524" stroke-width="1.6" stroke-opacity="0.19" stroke-linecap="round"/>
+<polyline points="20.2,37.4 22.2,36.2 24.1,35.0 26.1,34.0 28.1,33.2 30.0,32.6 32.0,32.1 33.9,31.9 35.9,31.8 37.8,31.8 39.8,32.1 41.7,32.4 43.7,33.0 45.7,33.6 47.6,34.4 49.6,35.2 51.5,36.1 53.5,37.1 55.4,38.1 57.4,39.1 59.3,40.1 61.3,41.1 63.2,42.0 65.2,42.9 67.2,43.7" fill="none" stroke="#f5a524" stroke-width="1.6" stroke-opacity="0.10" stroke-linecap="round"/>
+<polyline points="81.4,118.4 83.4,118.4 85.3,118.4 87.3,118.4 89.3,118.4 91.2,118.3 93.2,118.3 95.1,118.3 97.1,118.2 99.0,118.2 101.0,118.2 102.9,118.1 104.9,118.1 106.9,118.1 108.8,118.1 110.8,118.1 112.7,118.1 114.7,118.1 116.6,118.1 118.6,118.2 120.5,118.2 122.5,118.3 124.4,118.4 126.4,118.4 128.4,118.5" fill="none" stroke="#f5a524" stroke-width="1.6" stroke-opacity="0.94" stroke-linecap="round"/>
+<polyline points="81.4,112.9 83.4,112.9 85.3,112.9 87.3,112.8 89.3,112.8 91.2,112.7 93.2,112.6 95.1,112.6 97.1,112.5 99.0,112.4 101.0,112.4 102.9,112.3 104.9,112.2 106.9,112.2 108.8,112.2 110.8,112.2 112.7,112.2 114.7,112.2 116.6,112.3 118.6,112.4 120.5,112.5 122.5,112.6 124.4,112.7 126.4,112.9 128.4,113.1" fill="none" stroke="#f5a524" stroke-width="1.6" stroke-opacity="0.88" stroke-linecap="round"/>
+<polyline points="81.4,107.3 83.4,107.3 85.3,107.3 87.3,107.2 89.3,107.1 91.2,107.0 93.2,106.9 95.1,106.8 97.1,106.7 99.0,106.6 101.0,106.5 102.9,106.4 104.9,106.4 106.9,106.3 108.8,106.3 110.8,106.3 112.7,106.3 114.7,106.3 116.6,106.4 118.6,106.5 120.5,106.7 122.5,106.9 124.4,107.1 126.4,107.3 128.4,107.6" fill="none" stroke="#f5a524" stroke-width="1.6" stroke-opacity="0.81" stroke-linecap="round"/>
+<polyline points="81.4,101.8 83.4,101.8 85.3,101.7 87.3,101.6 89.3,101.5 91.2,101.4 93.2,101.3 95.1,101.1 97.1,101.0 99.0,100.8 101.0,100.7 102.9,100.6 104.9,100.5 106.9,100.4 108.8,100.4 110.8,100.4 112.7,100.4 114.7,100.4 116.6,100.6 118.6,100.7 120.5,100.9 122.5,101.1 124.4,101.4 126.4,101.8 128.4,102.1" fill="none" stroke="#f5a524" stroke-width="1.6" stroke-opacity="0.75" stroke-linecap="round"/>
+<polyline points="81.4,96.2 83.4,96.2 85.3,96.1 87.3,96.0 89.3,95.9 91.2,95.7 93.2,95.6 95.1,95.4 97.1,95.2 99.0,95.0 101.0,94.9 102.9,94.7 104.9,94.6 106.9,94.5 108.8,94.5 110.8,94.4 112.7,94.5 114.7,94.6 116.6,94.7 118.6,94.9 120.5,95.1 122.5,95.4 124.4,95.8 126.4,96.2 128.4,96.7" fill="none" stroke="#f5a524" stroke-width="1.6" stroke-opacity="0.38" stroke-linecap="round"/>
+<polyline points="81.4,90.7 83.4,90.7 85.3,90.6 87.3,90.4 89.3,90.3 91.2,90.1 93.2,89.9 95.1,89.7 97.1,89.5 99.0,89.3 101.0,89.1 102.9,88.9 104.9,88.7 106.9,88.6 108.8,88.6 110.8,88.5 112.7,88.6 114.7,88.7 116.6,88.8 118.6,89.1 120.5,89.4 122.5,89.7 124.4,90.1 126.4,90.6 128.4,91.2" fill="none" stroke="#f5a524" stroke-width="1.6" stroke-opacity="0.34" stroke-linecap="round"/>
+<polyline points="81.4,85.1 83.4,85.1 85.3,85.0 87.3,84.8 89.3,84.7 91.2,84.4 93.2,84.2 95.1,84.0 97.1,83.7 99.0,83.5 101.0,83.2 102.9,83.0 104.9,82.9 106.9,82.7 108.8,82.6 110.8,82.6 112.7,82.7 114.7,82.8 116.6,83.0 118.6,83.2 120.5,83.6 122.5,84.0 124.4,84.5 126.4,85.1 128.4,85.7" fill="none" stroke="#f5a524" stroke-width="1.6" stroke-opacity="0.31" stroke-linecap="round"/>
+<polyline points="81.4,79.6 83.4,79.5 85.3,79.4 87.3,79.3 89.3,79.0 91.2,78.8 93.2,78.5 95.1,78.2 97.1,78.0 99.0,77.7 101.0,77.4 102.9,77.2 104.9,77.0 106.9,76.8 108.8,76.7 110.8,76.7 112.7,76.8 114.7,76.9 116.6,77.1 118.6,77.4 120.5,77.8 122.5,78.3 124.4,78.9 126.4,79.5 128.4,80.3" fill="none" stroke="#f5a524" stroke-width="1.6" stroke-opacity="0.28" stroke-linecap="round"/>
+<polyline points="81.4,74.0 83.4,74.0 85.3,73.8 87.3,73.7 89.3,73.4 91.2,73.1 93.2,72.8 95.1,72.5 97.1,72.2 99.0,71.9 101.0,71.6 102.9,71.3 104.9,71.1 106.9,70.9 108.8,70.8 110.8,70.8 112.7,70.9 114.7,71.0 116.6,71.2 118.6,71.6 120.5,72.0 122.5,72.6 124.4,73.2 126.4,74.0 128.4,74.8" fill="none" stroke="#f5a524" stroke-width="1.6" stroke-opacity="0.24" stroke-linecap="round"/>
+<polyline points="81.4,68.5 83.4,68.4 85.3,68.3 87.3,68.1 89.3,67.8 91.2,67.5 93.2,67.2 95.1,66.8 97.1,66.4 99.0,66.1 101.0,65.8 102.9,65.5 104.9,65.2 106.9,65.0 108.8,64.9 110.8,64.9 112.7,65.0 114.7,65.1 116.6,65.4 118.6,65.8 120.5,66.3 122.5,66.9 124.4,67.6 126.4,68.4 128.4,69.3" fill="none" stroke="#f5a524" stroke-width="1.6" stroke-opacity="0.38" stroke-linecap="round"/>
+<polyline points="81.4,62.9 83.4,62.9 85.3,62.7 87.3,62.5 89.3,62.2 91.2,61.8 93.2,61.5 95.1,61.1 97.1,60.7 99.0,60.3 101.0,59.9 102.9,59.6 104.9,59.3 106.9,59.1 108.8,59.0 110.8,59.0 112.7,59.1 114.7,59.2 116.6,59.5 118.6,59.9 120.5,60.5 122.5,61.1 124.4,61.9 126.4,62.8 128.4,63.9" fill="none" stroke="#f5a524" stroke-width="1.6" stroke-opacity="0.31" stroke-linecap="round"/>
+<polyline points="81.4,57.4 83.4,57.3 85.3,57.1 87.3,56.9 89.3,56.6 91.2,56.2 93.2,55.8 95.1,55.4 97.1,54.9 99.0,54.5 101.0,54.1 102.9,53.8 104.9,53.5 106.9,53.2 108.8,53.1 110.8,53.1 112.7,53.1 114.7,53.3 116.6,53.7 118.6,54.1 120.5,54.7 122.5,55.4 124.4,56.3 126.4,57.3 128.4,58.4" fill="none" stroke="#f5a524" stroke-width="1.6" stroke-opacity="0.25" stroke-linecap="round"/>
+<polyline points="81.4,51.8 83.4,51.8 85.3,51.6 87.3,51.3 89.3,50.9 91.2,50.5 93.2,50.1 95.1,49.7 97.1,49.2 99.0,48.7 101.0,48.3 102.9,47.9 104.9,47.6 106.9,47.3 108.8,47.2 110.8,47.2 112.7,47.2 114.7,47.5 116.6,47.8 118.6,48.3 120.5,48.9 122.5,49.7 124.4,50.6 126.4,51.7 128.4,52.9" fill="none" stroke="#f5a524" stroke-width="1.6" stroke-opacity="0.19" stroke-linecap="round"/>
+<polyline points="81.4,46.3 83.4,46.2 85.3,46.0 87.3,45.7 89.3,45.3 91.2,44.9 93.2,44.4 95.1,43.9 97.1,43.4 99.0,42.9 101.0,42.5 102.9,42.1 104.9,41.7 106.9,41.5 108.8,41.3 110.8,41.3 112.7,41.3 114.7,41.6 116.6,41.9 118.6,42.5 120.5,43.2 122.5,44.0 124.4,45.0 126.4,46.2 128.4,47.4" fill="none" stroke="#f5a524" stroke-width="1.6" stroke-opacity="0.10" stroke-linecap="round"/>
+<polyline points="144.7,119.6 146.9,119.7 149.1,119.9 151.3,120.0 153.5,120.1 155.7,120.2 157.9,120.3 160.2,120.4 162.4,120.5 164.6,120.6 166.8,120.6 169.0,120.7 171.2,120.7 173.4,120.7 175.6,120.6 177.8,120.6 180.0,120.6 182.3,120.5 184.5,120.5 186.7,120.4 188.9,120.3 191.1,120.3 193.3,120.2 195.5,120.1 197.7,120.0" fill="none" stroke="#f5a524" stroke-width="1.6" stroke-opacity="0.94" stroke-linecap="round"/>
+<polyline points="144.7,115.1 146.9,115.4 149.1,115.7 151.3,116.0 153.5,116.2 155.7,116.5 157.9,116.7 160.2,116.9 162.4,117.0 164.6,117.1 166.8,117.2 169.0,117.3 171.2,117.3 173.4,117.3 175.6,117.3 177.8,117.2 180.0,117.2 182.3,117.1 184.5,116.9 186.7,116.8 188.9,116.7 191.1,116.5 193.3,116.3 195.5,116.2 197.7,116.1" fill="none" stroke="#f5a524" stroke-width="1.6" stroke-opacity="0.88" stroke-linecap="round"/>
+<polyline points="144.7,110.7 146.9,111.1 149.1,111.6 151.3,112.0 153.5,112.3 155.7,112.7 157.9,113.0 160.2,113.3 162.4,113.5 164.6,113.7 166.8,113.9 169.0,114.0 171.2,114.0 173.4,114.0 175.6,113.9 177.8,113.9 180.0,113.7 182.3,113.6 184.5,113.4 186.7,113.2 188.9,113.0 191.1,112.8 193.3,112.5 195.5,112.3 197.7,112.1" fill="none" stroke="#f5a524" stroke-width="1.6" stroke-opacity="0.81" stroke-linecap="round"/>
+<polyline points="144.7,106.2 146.9,106.8 149.1,107.4 151.3,108.0 153.5,108.5 155.7,108.9 157.9,109.4 160.2,109.7 162.4,110.0 164.6,110.3 166.8,110.5 169.0,110.6 171.2,110.7 173.4,110.7 175.6,110.6 177.8,110.5 180.0,110.3 182.3,110.1 184.5,109.9 186.7,109.6 188.9,109.3 191.1,109.0 193.3,108.7 195.5,108.4 197.7,108.1" fill="none" stroke="#f5a524" stroke-width="1.6" stroke-opacity="0.75" stroke-linecap="round"/>
+<polyline points="144.7,101.8 146.9,102.5 149.1,103.3 151.3,103.9 153.5,104.6 155.7,105.2 157.9,105.7 160.2,106.2 162.4,106.6 164.6,106.9 166.8,107.1 169.0,107.3 171.2,107.3 173.4,107.3 175.6,107.2 177.8,107.1 180.0,106.9 182.3,106.6 184.5,106.3 186.7,106.0 188.9,105.6 191.1,105.3 193.3,104.9 195.5,104.5 197.7,104.1" fill="none" stroke="#f5a524" stroke-width="1.6" stroke-opacity="0.38" stroke-linecap="round"/>
+<polyline points="144.7,97.3 146.9,98.2 149.1,99.1 151.3,99.9 153.5,100.7 155.7,101.4 157.9,102.0 160.2,102.6 162.4,103.1 164.6,103.4 166.8,103.7 169.0,103.9 171.2,104.0 173.4,104.0 175.6,103.9 177.8,103.7 180.0,103.5 182.3,103.2 184.5,102.8 186.7,102.4 188.9,102.0 191.1,101.5 193.3,101.0 195.5,100.6 197.7,100.2" fill="none" stroke="#f5a524" stroke-width="1.6" stroke-opacity="0.34" stroke-linecap="round"/>
+<polyline points="144.7,92.9 146.9,93.9 149.1,95.0 151.3,95.9 153.5,96.8 155.7,97.6 157.9,98.4 160.2,99.0 162.4,99.6 164.6,100.0 166.8,100.3 169.0,100.6 171.2,100.7 173.4,100.6 175.6,100.5 177.8,100.3 180.0,100.0 182.3,99.7 184.5,99.3 186.7,98.8 188.9,98.3 191.1,97.8 193.3,97.2 195.5,96.7 197.7,96.2" fill="none" stroke="#f5a524" stroke-width="1.6" stroke-opacity="0.31" stroke-linecap="round"/>
+<polyline points="144.7,88.5 146.9,89.6 149.1,90.8 151.3,91.9 153.5,92.9 155.7,93.9 157.9,94.7 160.2,95.5 162.4,96.1 164.6,96.6 166.8,97.0 169.0,97.2 171.2,97.3 173.4,97.3 175.6,97.2 177.8,97.0 180.0,96.6 182.3,96.2 184.5,95.7 186.7,95.2 188.9,94.6 191.1,94.0 193.3,93.4 195.5,92.8 197.7,92.2" fill="none" stroke="#f5a524" stroke-width="1.6" stroke-opacity="0.28" stroke-linecap="round"/>
+<polyline points="144.7,84.0 146.9,85.4 149.1,86.7 151.3,87.9 153.5,89.0 155.7,90.1 157.9,91.1 160.2,91.9 162.4,92.6 164.6,93.2 166.8,93.6 169.0,93.9 171.2,94.0 173.4,94.0 175.6,93.8 177.8,93.6 180.0,93.2 182.3,92.7 184.5,92.2 186.7,91.6 188.9,90.9 191.1,90.3 193.3,89.6 195.5,88.9 197.7,88.3" fill="none" stroke="#f5a524" stroke-width="1.6" stroke-opacity="0.24" stroke-linecap="round"/>
+<polyline points="144.7,79.6 146.9,81.1 149.1,82.5 151.3,83.9 153.5,85.2 155.7,86.3 157.9,87.4 160.2,88.3 162.4,89.1 164.6,89.7 166.8,90.2 169.0,90.5 171.2,90.6 173.4,90.6 175.6,90.5 177.8,90.2 180.0,89.8 182.3,89.3 184.5,88.7 186.7,88.0 188.9,87.3 191.1,86.5 193.3,85.7 195.5,85.0 197.7,84.3" fill="none" stroke="#f5a524" stroke-width="1.6" stroke-opacity="0.38" stroke-linecap="round"/>
+<polyline points="144.7,75.1 146.9,76.8 149.1,78.4 151.3,79.9 153.5,81.3 155.7,82.6 157.9,83.7 160.2,84.8 162.4,85.6 164.6,86.3 166.8,86.8 169.0,87.2 171.2,87.3 173.4,87.3 175.6,87.1 177.8,86.8 180.0,86.4 182.3,85.8 184.5,85.1 186.7,84.4 188.9,83.6 191.1,82.8 193.3,81.9 195.5,81.1 197.7,80.3" fill="none" stroke="#f5a524" stroke-width="1.6" stroke-opacity="0.31" stroke-linecap="round"/>
+<polyline points="144.7,70.7 146.9,72.5 149.1,74.2 151.3,75.9 153.5,77.4 155.7,78.8 157.9,80.1 160.2,81.2 162.4,82.1 164.6,82.9 166.8,83.4 169.0,83.8 171.2,84.0 173.4,84.0 175.6,83.8 177.8,83.4 180.0,82.9 182.3,82.3 184.5,81.6 186.7,80.8 188.9,79.9 191.1,79.0 193.3,78.1 195.5,77.2 197.7,76.3" fill="none" stroke="#f5a524" stroke-width="1.6" stroke-opacity="0.25" stroke-linecap="round"/>
+<polyline points="144.7,66.2 146.9,68.2 149.1,70.1 151.3,71.8 153.5,73.5 155.7,75.0 157.9,76.4 160.2,77.6 162.4,78.6 164.6,79.5 166.8,80.1 169.0,80.5 171.2,80.6 173.4,80.6 175.6,80.4 177.8,80.0 180.0,79.5 182.3,78.8 184.5,78.0 186.7,77.2 188.9,76.2 191.1,75.3 193.3,74.3 195.5,73.3 197.7,72.4" fill="none" stroke="#f5a524" stroke-width="1.6" stroke-opacity="0.19" stroke-linecap="round"/>
+<polyline points="144.7,61.8 146.9,63.9 149.1,65.9 151.3,67.8 153.5,69.6 155.7,71.3 157.9,72.8 160.2,74.1 162.4,75.2 164.6,76.0 166.8,76.7 169.0,77.1 171.2,77.3 173.4,77.3 175.6,77.1 177.8,76.7 180.0,76.1 182.3,75.4 184.5,74.5 186.7,73.6 188.9,72.6 191.1,71.5 193.3,70.4 195.5,69.4 197.7,68.4" fill="none" stroke="#f5a524" stroke-width="1.6" stroke-opacity="0.10" stroke-linecap="round"/>
+<circle cx="131.3" cy="30.7" r="0.9" fill="#f5a524" fill-opacity="0.38"/>
+<circle cx="135.8" cy="27.2" r="0.9" fill="#f5a524" fill-opacity="0.27"/>
+<circle cx="128.5" cy="18.0" r="0.9" fill="#f5a524" fill-opacity="0.34"/>
+<circle cx="131.2" cy="11.1" r="0.9" fill="#f5a524" fill-opacity="0.41"/>
+<circle cx="138.6" cy="33.7" r="0.9" fill="#f5a524" fill-opacity="0.47"/>
+<circle cx="130.2" cy="26.8" r="0.9" fill="#f5a524" fill-opacity="0.55"/>
+<circle cx="134.8" cy="22.2" r="0.9" fill="#f5a524" fill-opacity="0.48"/>
+<circle cx="129.1" cy="21.4" r="0.9" fill="#f5a524" fill-opacity="0.46"/>
+<circle cx="132.0" cy="53.1" r="0.9" fill="#f5a524" fill-opacity="0.55"/>
+<circle cx="134.1" cy="23.1" r="0.9" fill="#f5a524" fill-opacity="0.56"/>
+<circle cx="137.1" cy="14.3" r="0.9" fill="#f5a524" fill-opacity="0.39"/>
+<circle cx="138.2" cy="35.1" r="0.9" fill="#f5a524" fill-opacity="0.58"/>
+<circle cx="139.1" cy="50.2" r="0.9" fill="#f5a524" fill-opacity="0.30"/>
+<circle cx="131.0" cy="12.4" r="0.9" fill="#f5a524" fill-opacity="0.40"/>
+<circle cx="136.0" cy="41.3" r="0.9" fill="#f5a524" fill-opacity="0.43"/>
+<circle cx="133.1" cy="39.1" r="0.9" fill="#f5a524" fill-opacity="0.45"/>
+<circle cx="135.5" cy="15.1" r="0.9" fill="#f5a524" fill-opacity="0.49"/>
+<circle cx="139.7" cy="17.1" r="0.9" fill="#f5a524" fill-opacity="0.60"/>
+<circle cx="136.6" cy="47.3" r="0.9" fill="#f5a524" fill-opacity="0.55"/>
+<circle cx="140.2" cy="15.0" r="0.9" fill="#f5a524" fill-opacity="0.45"/>
+<circle cx="137.1" cy="45.2" r="0.9" fill="#f5a524" fill-opacity="0.54"/>
+<circle cx="135.4" cy="42.0" r="0.9" fill="#f5a524" fill-opacity="0.27"/>
+<circle cx="138.8" cy="11.3" r="0.9" fill="#f5a524" fill-opacity="0.28"/>
+<circle cx="138.2" cy="36.5" r="0.9" fill="#f5a524" fill-opacity="0.30"/>
+<circle cx="132.0" cy="21.0" r="0.9" fill="#f5a524" fill-opacity="0.56"/>
+<circle cx="128.9" cy="27.7" r="0.9" fill="#f5a524" fill-opacity="0.27"/>
+<circle cx="137.2" cy="40.0" r="0.9" fill="#f5a524" fill-opacity="0.56"/>
+<circle cx="140.4" cy="32.4" r="0.9" fill="#f5a524" fill-opacity="0.60"/>
+<circle cx="132.2" cy="51.1" r="0.9" fill="#f5a524" fill-opacity="0.46"/>
+<circle cx="128.7" cy="45.8" r="0.9" fill="#f5a524" fill-opacity="0.39"/>
+<circle cx="135.8" cy="47.6" r="0.9" fill="#f5a524" fill-opacity="0.26"/>
+<circle cx="139.0" cy="40.7" r="0.9" fill="#f5a524" fill-opacity="0.59"/>
+<circle cx="139.3" cy="38.0" r="0.9" fill="#f5a524" fill-opacity="0.41"/>
+<circle cx="134.7" cy="26.4" r="0.9" fill="#f5a524" fill-opacity="0.46"/>
+<circle cx="135.2" cy="27.4" r="0.9" fill="#f5a524" fill-opacity="0.58"/>
+<circle cx="134.6" cy="35.6" r="0.9" fill="#f5a524" fill-opacity="0.50"/>
+<circle cx="131.3" cy="41.3" r="0.9" fill="#f5a524" fill-opacity="0.59"/>
+<circle cx="134.7" cy="30.5" r="0.9" fill="#f5a524" fill-opacity="0.25"/>
+<circle cx="133.4" cy="29.2" r="0.9" fill="#f5a524" fill-opacity="0.26"/>
+<circle cx="135.9" cy="26.9" r="0.9" fill="#f5a524" fill-opacity="0.27"/>
+<circle cx="136.0" cy="34.1" r="0.9" fill="#f5a524" fill-opacity="0.49"/>
+<circle cx="132.7" cy="23.6" r="0.9" fill="#f5a524" fill-opacity="0.51"/>
+<circle cx="128.6" cy="51.8" r="0.9" fill="#f5a524" fill-opacity="0.49"/>
+<circle cx="140.2" cy="43.5" r="0.9" fill="#f5a524" fill-opacity="0.41"/>
+<circle cx="135.6" cy="40.5" r="0.9" fill="#f5a524" fill-opacity="0.38"/>
+<circle cx="132.2" cy="38.3" r="0.9" fill="#f5a524" fill-opacity="0.46"/>
+<circle cx="132.0" cy="38.0" r="0.9" fill="#f5a524" fill-opacity="0.52"/>
+<circle cx="128.7" cy="29.6" r="0.9" fill="#f5a524" fill-opacity="0.51"/>
+<circle cx="132.2" cy="44.7" r="0.9" fill="#f5a524" fill-opacity="0.53"/>
+<circle cx="131.3" cy="46.2" r="0.9" fill="#f5a524" fill-opacity="0.40"/>
+<circle cx="136.9" cy="50.0" r="0.9" fill="#f5a524" fill-opacity="0.36"/>
+<circle cx="132.4" cy="18.1" r="0.9" fill="#f5a524" fill-opacity="0.40"/>
+<circle cx="138.8" cy="47.0" r="0.9" fill="#f5a524" fill-opacity="0.37"/>
+<circle cx="136.3" cy="15.9" r="0.9" fill="#f5a524" fill-opacity="0.41"/>
+<circle cx="131.1" cy="49.1" r="0.9" fill="#f5a524" fill-opacity="0.44"/>
+<circle cx="130.7" cy="19.3" r="0.9" fill="#f5a524" fill-opacity="0.54"/>
+<circle cx="130.6" cy="42.3" r="0.9" fill="#f5a524" fill-opacity="0.53"/>
+<circle cx="136.2" cy="19.3" r="0.9" fill="#f5a524" fill-opacity="0.37"/>
+<circle cx="129.9" cy="41.7" r="0.9" fill="#f5a524" fill-opacity="0.53"/>
+<circle cx="131.7" cy="39.3" r="0.9" fill="#f5a524" fill-opacity="0.40"/>
+<circle cx="133.5" cy="36.6" r="0.9" fill="#f5a524" fill-opacity="0.57"/>
+<circle cx="130.3" cy="54.2" r="0.9" fill="#f5a524" fill-opacity="0.58"/>
+<circle cx="139.1" cy="11.5" r="0.9" fill="#f5a524" fill-opacity="0.40"/>
+<circle cx="140.0" cy="14.1" r="0.9" fill="#f5a524" fill-opacity="0.33"/>
+<circle cx="137.5" cy="18.0" r="0.9" fill="#f5a524" fill-opacity="0.48"/>
+<circle cx="134.7" cy="41.8" r="0.9" fill="#f5a524" fill-opacity="0.37"/>
+<circle cx="131.1" cy="51.4" r="0.9" fill="#f5a524" fill-opacity="0.46"/>
+<circle cx="131.9" cy="19.2" r="0.9" fill="#f5a524" fill-opacity="0.27"/>
+<circle cx="139.4" cy="24.2" r="0.9" fill="#f5a524" fill-opacity="0.57"/>
+<circle cx="139.3" cy="15.3" r="0.9" fill="#f5a524" fill-opacity="0.45"/></svg><div class="af-eqlab"><b>A noisy call</b><br>made by adding the two</div></div>
+    </div>
+    <div class="af-note-in">Time goes from left to right and pitch from bottom to top. Amber is the voice and blue is the fan.</div>
+  </div></div>
+<p class="diagram-caption">Add a clean voice and a fan. The clean voice is the answer the model has to find.</p>
+</div>
+<p>This works because sounds add up in the air in the same way. When a voice and a fan reach a microphone together, it records very nearly the sum of the two.</p>
+<p>With examples in hand, training is a loop. A program called the <strong>mixer</strong> makes a noisy call, the model tries to clean it, and we compare its result with the clean voice. The comparison gives one number that says how far off the model was, and this number is called the <em class="term">loss</em>.</p>
+<div class="diagram anfig c55" data-state="">
+<div class="diagram-title"><strong>The training loop</strong></div>
+<div class="af-frame"><div class="af-stage">
+      <div class="af-boxes">
+        <div class="af-b"><b>Recordings</b>clean voices and noises, kept apart</div><span class="af-ar">&rarr;</span>
+        <div class="af-b"><b>Mixer</b>adds noise, echo and phone damage</div><span class="af-ar">&rarr;</span>
+        <div class="af-b"><b>Model</b>tries to take the noise back out</div><span class="af-ar">&rarr;</span>
+        <div class="af-b"><b>Loss</b>compares the attempt with the clean voice</div>
+      </div>
+      <div class="af-back"><span>change the weights a little, then repeat with a new example</span></div>
+      <div class="af-note-in" style="margin-top:26px">The clean voice is used twice: to make the noisy call, and as the right answer.</div>
+    </div></div>
+<p class="diagram-caption">These four steps repeat until the training ends. The clean voice goes to the mixer and also straight to the loss.</p>
+</div>
+<p>Every weight in the model is then changed a tiny bit in the direction that makes the loss smaller. The mixer makes a new call and everything repeats, many thousands of times.</p>
+</section>
+
+<section id="one-example">
+<h2><span class="num">02</span>Making one example</h2>
+<p>For every example, the mixer rolls the dice a few times. Press the buttons in the figure to see three different results.</p>
+<div class="diagram anfig c55" data-state="ex1">
+<div class="diagram-title"><strong>One example, step by step</strong></div>
+<div class="af-frame">
+      <div class="af-stage">
+        <div class="af-mix">
+          <div class="af-hd"><span>Step</span><span>What can be picked</span><span>This example</span></div>
+          <div class="af-st"><b>Clean voice</b><span class="af-dice">any clip from a large read-speech collection, mostly talking</span>
+            <span class="af-roll"><span data-show="ex1">a woman reading an audiobook</span><span data-show="ex2" style="display:none">a man reading a different book</span><span data-show="ex3" style="display:none">another speaker, another book</span></span></div>
+          <div class="af-dn">&darr;</div>
+          <div class="af-st"><b>Room</b><span class="af-dice">none, or a recorded room echo</span>
+            <span class="af-roll"><span data-show="ex1">none</span><span data-show="ex2" style="display:none">a small office</span><span data-show="ex3" style="display:none">none</span></span></div>
+          <div class="af-dn">&darr;</div>
+          <div class="af-st"><b>Noise</b><span class="af-dice">any clip from a noise library</span>
+            <span class="af-roll"><span data-show="ex1">a desk fan</span><span data-show="ex2" style="display:none">caf&eacute; chatter</span><span data-show="ex3" style="display:none">typing on a keyboard</span></span></div>
+          <div class="af-dn">&darr;</div>
+          <div class="af-st"><b>Signal-to-noise ratio</b><span class="af-dice">anything from &minus;5 to 20 dB</span>
+            <span class="af-roll"><span data-show="ex1"><span>5 dB</span> voice clearly stronger</span><span data-show="ex2" style="display:none"><span>&minus;3 dB</span> chatter stronger than the voice</span><span data-show="ex3" style="display:none"><span>18 dB</span> typing is very soft</span></span></div>
+          <div class="af-dn">&darr;</div>
+          <div class="af-st"><b>Overall loudness</b><span class="af-dice">anything from &minus;25 to &minus;10 dBFS</span>
+            <span class="af-roll"><span data-show="ex1"><span>&minus;20 dBFS</span></span><span data-show="ex2" style="display:none"><span>&minus;12 dBFS</span> a loud talker</span><span data-show="ex3" style="display:none"><span>&minus;24 dBFS</span> a soft talker</span></span></div>
+          <div class="af-dn">&darr;</div>
+          <div class="af-st"><b>Phone damage</b><span class="af-dice">high sounds cut off, a phone codec, lost packets, or none</span>
+            <span class="af-roll"><span data-show="ex1">everything above 4,000 Hz cut off</span><span data-show="ex2" style="display:none">none</span><span data-show="ex3" style="display:none">squeezed through a phone codec</span></span></div>
+          <div class="af-dn">&darr;</div>
+          <div class="af-st af-hi"><b>The answer</b><span class="af-dice">the clean voice at the same loudness, with the same high sounds cut off</span>
+            <span class="af-roll"><span data-show="ex1">her clean voice at &minus;20 dBFS, also cut at 4,000 Hz</span><span data-show="ex2" style="display:none">his clean voice at &minus;12 dBFS</span><span data-show="ex3" style="display:none">the clean voice at &minus;24 dBFS</span></span></div>
+        </div>
+        <div class="af-note-in">These are made-up examples. The ranges are FastEnhancer's. Its main recipe leaves out the room and the phone damage.</div>
+      </div>
+      <div class="af-adjust"><div class="af-opts">
+        <button type="button" data-set="ex1" aria-pressed="true">Example 1</button><button type="button" data-set="ex2" aria-pressed="false">Example 2</button><button type="button" data-set="ex3" aria-pressed="false">Example 3</button>
+      </div></div>
+    </div>
+<p class="diagram-caption">Each example gets a different voice, noise and loudness.</p>
+</div>
+<p>It picks a clean voice, usually from public collections of people reading aloud, and it picks a noise, such as a fan, a café or a keyboard. Then it decides how loud the noise is compared with the voice. This is the <em class="term">signal-to-noise ratio</em>, or SNR, given in decibels (dB). At 0 dB the voice and the noise are equally strong. Above 0 the voice is stronger, and below 0 the noise is. FastEnhancer uses anything from −5 to 20 dB.</p>
+<p>Next it sets the loudness of the whole call, because some people speak loudly and some softly. This is written in dBFS, where 0 is the loudest sound a file can hold and quieter sounds are below zero.</p>
+<details class="tryit" open>
+<summary class="tryit-head"><span class="tryit-label">Try it</span><span class="tryit-what">A mixer in fifteen lines</span></summary>
+<pre><code>import numpy as np
+rng = np.random.default_rng(0)
+
+def level(x):                       # loudness in dBFS
+    return 20*np.log10(np.sqrt(np.mean(x**2)))
+
+def make_example(voice, noise):
+    snr = rng.uniform(-5, 20)       # voice against noise, in dB
+    loud = rng.uniform(-25, -10)    # loudness of the finished mix
+    noise = noise * 10**((level(voice) - snr - level(noise)) / 20)
+    mix = voice + noise
+    gain = 10**((loud - level(mix)) / 20)
+    return mix*gain, voice*gain, snr, loud
+
+t = np.arange(32000) / 16000
+voice = np.sin(2*np.pi*200*t) * (np.sin(2*np.pi*2*t) &gt; 0)
+for _ in range(3):
+    x, y, snr, loud = make_example(voice, rng.normal(size=t.size))
+    print(f&quot;SNR {snr:5.1f} dB   mix {level(x):6.1f} dBFS   &quot;
+          f&quot;check {level(y) - level(x - y):5.1f} dB&quot;)
+
+for v in (1000, 1):                 # a vowel and an &quot;s&quot;
+    print(f&quot;strength {v:5d}  -&gt;  {v**0.3:.1f} after the power of 0.3&quot;)</code></pre>
+<div class="tryit-out">Each line is a new example with its own SNR and loudness, and the last column measures the SNR of the finished mix to check that it came out as requested. The two lines at the bottom belong to the section on the loss: raising to the power of 0.3 brings a vowel that is 1,000 times stronger than an "s" down to about 8 times.</div>
+</details>
+<p>Many recipes add two more steps, the echo of a room and the damage done by a phone line, for example cutting off all the high sounds. If we cut the high sounds from the noisy call, we have to cut them from the right answer too. Otherwise the model is asked to make up sounds that the phone line never carried, and we only want it to learn to remove noise.</p>
+<p>Because the mixer makes a new example every time, the model almost never hears the same one twice. FastEnhancer's small model heard about 4,500 hours of them, and its authors' run took about 13 hours on one GPU. By today's standards that's cheap, and it tells you that the computing isn't the hard part.</p>
+</section>
+
+<section id="the-loss">
+<h2><span class="num">03</span>Telling the model what was wrong</h2>
+<p>We need one number that says how close the cleaned call is to the clean voice. The simplest idea is to subtract one recording from the other and add up the differences, and it has two problems.</p>
+<p><strong>Loud sounds count far too much.</strong> In the word "sun", the "u" is loud and the "s" is very soft. If the model ruins the "s", the total hardly changes, but without the "s" nobody can tell "sun" from "fun".</p>
+<p><strong>It punishes things we can't hear.</strong> If the result is perfect but starts a tiny moment later, it sounds the same to us. Yet every number in the list is different, so the loss is large.</p>
+<p>So we compare the two spectrograms, the pictures of which frequencies are strong at each moment. Before comparing, we bring loud and quiet sounds closer together by raising every strength to the power of 0.3. Now the model has to get the "s" right too.</p>
+<div class="diagram anfig c55" data-state="">
+<div class="diagram-title"><strong>Bringing the loud and quiet parts closer</strong></div>
+<div class="af-frame"><div class="af-stage">
+      <div style="display:grid;grid-template-columns:1fr 1fr;gap:28px">
+        <div>
+          <div style="font:600 13px var(--sans);color:var(--fg);margin-bottom:6px">Before</div>
+          <div class="af-track" style="grid-template-columns:96px 1fr 56px"><span>loud vowel</span><div class="af-bar"><i style="--w:100%;--c:var(--c1)"></i></div><span class="af-v">1000&times;</span></div>
+          <div class="af-track" style="grid-template-columns:96px 1fr 56px"><span>soft "s"</span><div class="af-bar"><i style="--w:0.6%;--c:var(--c4)"></i></div><span class="af-v">1&times;</span></div>
+        </div>
+        <div>
+          <div style="font:600 13px var(--sans);color:var(--fg);margin-bottom:6px">After</div>
+          <div class="af-track" style="grid-template-columns:96px 1fr 56px"><span>loud vowel</span><div class="af-bar"><i style="--w:100%;--c:var(--c1)"></i></div><span class="af-v">8&times;</span></div>
+          <div class="af-track" style="grid-template-columns:96px 1fr 56px"><span>soft "s"</span><div class="af-bar"><i style="--w:12.6%;--c:var(--accent)"></i></div><span class="af-v">1&times;</span></div>
+        </div>
+      </div>
+      <div style="font:600 13px var(--sans);color:var(--fg);margin:22px 0 4px">The four comparisons in FastEnhancer's loss</div>
+      <div class="af-stack">
+        <i style="--w:30%;--c:var(--c1)">strength</i>
+        <i style="--w:20%;--c:var(--c2)">timing</i>
+        <i style="--w:30%;--c:var(--c3)">back to a picture</i>
+        <i style="--w:20%;--c:var(--c4)">recordings</i>
+      </div>
+      <div class="af-legend"><span style="--c:var(--c1)">is each part as strong as in the clean voice?</span><span style="--c:var(--c2)">is the timing of the waves right?</span><span style="--c:var(--c3)">do the sound and its picture still agree?</span><span style="--c:var(--c4)">are the two recordings alike?</span></div>
+    </div></div>
+<p class="diagram-caption">Left: how strong the two sounds are before this step. Right: after it. The long bar shows how much each of the four comparisons counts.</p>
+</div>
+<p>FastEnhancer's loss adds up four comparisons:</p>
+<ul>
+<li>whether each part of the picture has the right strength</li>
+<li>whether the timing of the waves is right</li>
+<li>whether the picture still agrees with itself after it's turned into sound and back</li>
+<li>a small comparison of the two recordings themselves</li>
+</ul>
+<p>No loss solves everything. A model that removes more noise also damages the voice more, and a model that protects the voice lets more noise through. The weights of these four parts decide where the model ends up between the two.</p>
+</section>
+
+<section id="data-mistakes">
+<h2><span class="num">04</span>When the examples aren't like real calls</h2>
+<div class="predict"><span class="predict-label">Predict before you read on</span><p class="predict-q">We train on voices that are all recorded at a comfortable loudness. The model scores very well on a test set made the same way. Then a very soft-spoken person calls. What could the model do to them?</p><details><summary>Show the answer</summary><p>It can remove them. In training, everything quiet was background, so "quiet" became a sign of noise. The test set couldn't warn us, because it was made with the same comfortable loudness.</p></details></div>
+<p>A model only knows the examples it was given, and it uses whatever pattern makes them easy. If real calls break that pattern, it makes mistakes. Four versions of this come up again and again.</p>
+<div class="diagram anfig c55" data-state="level">
+<div class="diagram-title"><strong>Four mistakes in the training examples</strong></div>
+<div class="af-frame">
+      <div class="af-stage">
+        <div data-show="level"></div>
+        <div class="af-cf" style="margin-top:12px">
+          <div data-show="level"><i>What the model learns</i>Speech always arrives at a comfortable loudness. Anything quieter must be something else.</div>
+          <div class="af-bad" data-show="level"><i>What happens on a real call</i>A soft-spoken caller is quieter than anything in training, and the model removes them along with the noise.</div>
+          <div data-show="noclean" style="display:none"><i>What the model learns</i>Every input contains something to remove.</div>
+          <div class="af-bad" data-show="noclean" style="display:none"><i>What happens on a real call</i>On a quiet line it removes something anyway and damages a voice that was fine.</div>
+          <div data-show="nophone" style="display:none"><i>What the model learns</i>Speech always has high sounds in it, so they are a good way to find a voice.</div>
+          <div class="af-bad" data-show="nophone" style="display:none"><i>What happens on a real call</i>A phone line cuts off the high sounds. The call is different from every example, so the result is worse.</div>
+          <div data-show="hiss" style="display:none"><i>What the model learns</i>A soft hiss is part of a clean voice.</div>
+          <div class="af-bad" data-show="hiss" style="display:none"><i>What happens on a real call</i>The model leaves the hiss in, because the right answers had it too.</div>
+        </div>
+        <div class="af-note-in" data-show="level">The quieter the caller, the more they look like background to this model.</div>
+      </div>
+      <div class="af-adjust"><div class="af-opts">
+        <button type="button" data-set="level" aria-pressed="true">No quiet callers</button><button type="button" data-set="noclean" aria-pressed="false">No clean calls</button><button type="button" data-set="nophone" aria-pressed="false">No phone calls</button><button type="button" data-set="hiss" aria-pressed="false">Clean voices that aren't clean</button>
+      </div></div>
+    </div>
+<p class="diagram-caption">Press a button to see what the model learns from each mistake, and what happens on a real call.</p>
+</div>
+<p><strong>No quiet callers.</strong> The model learns that a loud sound is the caller and a quiet one is the background. The cure is to train at every loudness that real calls have. Turning quiet callers up before the model hears them is a weaker fix, because it makes the background louder as well.</p>
+<p><strong>No clean calls.</strong> If every example has noise in it, the model learns that there's always something to remove, and on a quiet line it damages the voice. So some examples, often between a tenth and a fifth, should have no noise at all, with "change nothing" as the right answer.</p>
+<p><strong>No phone calls.</strong> A model that only heard full, rich sound does worse on a phone line, where the high sounds are missing. Part of the examples should be damaged the way a phone line does it.</p>
+<p><strong>Clean voices that aren't clean.</strong> Many public recordings have a soft hiss. If the hiss is in the right answer, the model learns to keep it. It's better to have fewer recordings that are really clean.</p>
+<div class="callout callout-teach"><span class="callout-label">The sentence to remember</span><p>The model learns what the examples show it, including the things you didn't mean to show. Most of the work in building a noise model goes into making examples that are like real calls.</p></div>
+</section>
+
+<section id="judging">
+<h2><span class="num">05</span>How to know if it's good</h2>
+<p>The best test is to ask many people to listen, but that takes days. So we also use scores that a computer can give, and they come in three kinds.</p>
+<div class="tbl-wrap"><table class="cmp"><thead><tr><th>Score</th><th>What it compares</th><th>Works on real calls?</th><th>Watch out for</th></tr></thead><tbody>
+<tr><td>PESQ</td><td>The result with the clean voice, to guess how a listener would rate it</td><td>No, it needs the clean voice</td><td>There are two versions, and the same clip can score almost two points higher in one of them</td></tr>
+<tr><td>DNSMOS</td><td>Nothing. A network trained on people's ratings listens to the result alone</td><td>Yes</td><td>It learned from richer sound than a phone line has, so phone scores are less certain</td></tr>
+<tr><td>Word error rate</td><td>What a speech recogniser writes, with the true words</td><td>Yes, if you have a transcript</td><td>It measures usefulness for machines, which can disagree with people</td></tr>
+</tbody></table></div>
+<p>The last one matters a lot for voice agents, and it often brings a surprise. In one study, a small Whisper model got about 16 words in a hundred wrong on noisy recordings. After noise removal it got almost 27 wrong.</p>
+<div class="diagram anfig c55" data-state="">
+<div class="diagram-title"><strong>Words a recogniser gets wrong</strong></div>
+<div class="af-frame"><div class="af-stage">
+      <div style="font:600 13px var(--sans);color:var(--fg);margin-bottom:8px">Word error rate of Whisper's smallest English model</div>
+      <div class="af-track" style="grid-template-columns:240px 1fr 64px"><span>Noisy recording</span><div class="af-bar"><i style="--w:54%;--c:#55554d"></i></div><span class="af-v">16.1%</span></div>
+      <div class="af-track" style="grid-template-columns:240px 1fr 64px"><span>After noise removal</span><div class="af-bar"><i style="--w:89%;--c:var(--c4)"></i></div><span class="af-v">26.6%</span></div>
+      <div class="af-note-in">The study tried several setups, and noise removal made the result worse in all of them.</div>
+    </div></div>
+<p class="diagram-caption">The same recordings, before and after noise removal. A shorter bar is better.</p>
+</div>
+<p>Whisper learned from a very large number of noisy recordings, so noise doesn't bother it much. Noise removal leaves small gaps and changes in the voice, and Whisper never learned to handle those. A call can sound better to people and still be harder for the recogniser, so count its mistakes with the model and without it before you switch the model on.</p>
+</section>
+
+<section id="own-model">
+<h2><span class="num">06</span>Fitting the model to phone calls</h2>
+<p>FastEnhancer expects 16,000 numbers for every second of sound, while a traditional phone line carries 8,000. To use the network on such a call, you have to stretch the sound, clean it, and shrink it again. The stretching doesn't bring back any high sounds, so half of the network's 256 slices are empty.</p>
+<div class="diagram anfig c55" data-state="today">
+<div class="diagram-title"><strong>Two ways to clean a phone call</strong></div>
+<div class="af-frame">
+      <div class="af-stage">
+        <div class="af-boxes" data-show="today">
+          <div class="af-b"><b>Phone audio</b>8,000 samples a second, in 20 ms packets</div><span class="af-ar">&rarr;</span>
+          <div class="af-b"><b>Stretch</b>up to 16,000 a second</div><span class="af-ar">&rarr;</span>
+          <div class="af-b af-hi"><b>16 kHz model</b>works in steps of 16 ms</div><span class="af-ar">&rarr;</span>
+          <div class="af-b"><b>Shrink</b>back down to 8,000</div><span class="af-ar">&rarr;</span>
+          <div class="af-b"><b>Back into the call</b></div>
+        </div>
+        <div class="af-boxes" data-show="native" style="display:none">
+          <div class="af-b"><b>Phone audio</b>8,000 samples a second, in 20 ms packets</div><span class="af-ar">&rarr;</span>
+          <div class="af-b af-hi"><b>Model for phone calls</b>one step for each packet, with a limited mask</div><span class="af-ar">&rarr;</span>
+          <div class="af-b"><b>Back into the call</b></div>
+        </div>
+        <div class="af-note-in" data-show="today">The sound is converted twice, and the steps of 16 ms do not line up with the packets of 20 ms.</div>
+        <div class="af-note-in" data-show="native" style="display:none">No conversions, and roughly half the computing.</div>
+      </div>
+      <div class="af-adjust"><div class="af-opts">
+        <button type="button" data-set="today" aria-pressed="true">A 16 kHz model</button><button type="button" data-set="native" aria-pressed="false">Model for phone calls</button>
+      </div></div>
+    </div>
+<p class="diagram-caption">Press the buttons to compare a 16 kHz model with one made for phone calls.</p>
+</div>
+<p>A model made for phone calls could work on the 8,000 numbers directly. With half as many frequencies to look at, it should need roughly half the computing. It could also take steps of 20 milliseconds, the length of the packets that phone audio usually travels in, so nothing has to wait in a queue between the two.</p>
+<p>You wouldn't start such a model from random weights. The FastEnhancer authors have published theirs, and most parts of the network don't depend on the number of frequencies, so they can be reused. Only the layers that turn frequencies into bands and back have to be learned again. Training further from weights that already work is called <strong>fine-tuning</strong>, and <a href="/topics/29-finetuning-llms">chapter 29</a> covers it for language models.</p>
+<p>The recipe for the examples then follows from the four mistakes: voices in the languages your callers speak, every loudness from whisper to shout, phone damage on every example, and some calls with no noise. You also have to decide what to do about hold music. By default the model removes it, because it isn't speech.</p>
+</section>
+
+<section id="summary">
+<h2><span class="num">07</span>Summary</h2>
+<ol>
+<li><strong>We make the noisy call ourselves,</strong> because the clean version of a real noisy call doesn't exist.</li>
+<li><strong>The mixer picks at random</strong> a voice, a noise, an SNR and a loudness, so the model almost never hears the same example twice.</li>
+<li><strong>The loss compares pictures and not raw sound,</strong> with strengths raised to the power of 0.3 so quiet consonants count.</li>
+<li><strong>Removing noise and protecting the voice pull against each other,</strong> and the loss sets the balance.</li>
+<li><strong>The model learns every pattern in the data,</strong> including accidental ones such as "quiet means noise".</li>
+<li><strong>Test on recordings like your real calls.</strong> A test set made by the same mixer has the same blind spots.</li>
+<li><strong>Sounding better and being recognised better are different things,</strong> so measure the recogniser separately.</li>
+</ol>
+</section>
+
+<section id="interview">
+<h2><span class="num">08</span>Interview questions</h2>
+<details class="qa"><summary><span class="qa-level beginner">Beginner</span>Why not train on real noisy calls?</summary>
+<div class="qa-body"><p>You have the noisy call but not the clean one, so there's nothing to compare the model's result with. Real noisy calls are still useful for testing, with scores that need no clean reference or with a recogniser's word error rate.</p></div>
+</details>
+<details class="qa"><summary><span class="qa-level beginner">Beginner</span>What does an SNR of −5 dB mean?</summary>
+<div class="qa-body"><p>The noise carries more energy than the voice, about three times as much, since −5 dB is a power ratio of roughly 0.32. It's a hard example, near the lower end of what training recipes usually include.</p></div>
+</details>
+<details class="qa"><summary><span class="qa-level intermediate">Intermediate</span>Why not train the model directly to get a high PESQ score?</summary>
+<div class="qa-body"><p>People have tried. The model learns to please the score, and the result doesn't always sound better to listeners. A metric is a rough model of human hearing, and a network under training will find the places where the two differ.</p></div>
+</details>
+<details class="qa"><summary><span class="qa-level intermediate">Intermediate</span>Why must the same phone damage be applied to the target as to the input?</summary>
+<div class="qa-body"><p>Otherwise the input lacks high frequencies that the target contains, and the only way to lower the loss is to invent them. That turns a suppression task into a generation task, and it can create sounds that were never spoken.</p></div>
+</details>
+<details class="qa"><summary><span class="qa-level deep">Deep</span>Your model scores well offline but removes some real callers completely. How do you investigate?</summary>
+<div class="qa-body"><p>Compare the distributions first: loudness, SNR, bandwidth and language of the failing calls against the training mixes. Then take a clean clip and sweep its level to see where the output collapses. If the level is the cause, widen the loudness range in the mixer and fine-tune, and add a loudness-stratified test set so the failure can't hide in an average again.</p></div>
+</details>
+<details class="qa"><summary><span class="qa-level deep">Deep</span>When would you accept a generative enhancer over a masking one?</summary>
+<div class="qa-body"><p>When missing content matters more than exact content, such as restoring old recordings for listening. Generative models can bring back frequencies that were lost, and listeners like them, but they can also change words. For calls with names, amounts and account numbers, masking is the safer choice.</p></div>
+</details>
+</section>
+
+<section id="resources">
+<h2><span class="num">09</span>Go deeper</h2>
+<div class="resource-grid">
+<a class="resource-card" href="https://arxiv.org/abs/2509.21867" target="_blank" rel="noopener"><div class="r-icon">📄</div><div class="r-body"><div class="r-kind">Paper</div><div class="r-title">FastEnhancer</div><div class="r-sub">The network, its loss and its training set-up. arXiv:2509.21867</div></div></a>
+<a class="resource-card" href="https://github.com/aask1357/fastenhancer" target="_blank" rel="noopener"><div class="r-icon">💻</div><div class="r-body"><div class="r-kind">Code</div><div class="r-title">aask1357/fastenhancer</div><div class="r-sub">Training code, settings and logs.</div></div></a>
+<a class="resource-card" href="https://arxiv.org/abs/2009.12286" target="_blank" rel="noopener"><div class="r-icon">📄</div><div class="r-body"><div class="r-kind">Paper</div><div class="r-title">Compressed spectral losses</div><div class="r-sub">Why spectrograms are compared after compression. arXiv:2009.12286</div></div></a>
+<a class="resource-card" href="https://arxiv.org/abs/2505.19760" target="_blank" rel="noopener"><div class="r-icon">📄</div><div class="r-body"><div class="r-kind">Paper</div><div class="r-title">Problems with PESQ</div><div class="r-sub">Versions, implementations and why scores from two papers often can't be compared. arXiv:2505.19760</div></div></a>
+<a class="resource-card" href="https://arxiv.org/abs/2010.15258" target="_blank" rel="noopener"><div class="r-icon">📄</div><div class="r-body"><div class="r-kind">Paper</div><div class="r-title">DNSMOS</div><div class="r-sub">A network that predicts listener ratings without a clean reference. arXiv:2010.15258</div></div></a>
+<a class="resource-card" href="https://arxiv.org/abs/2512.17562" target="_blank" rel="noopener"><div class="r-icon">📄</div><div class="r-body"><div class="r-kind">Paper</div><div class="r-title">Noise removal and recognition</div><div class="r-sub">Measures what cleaning does to modern recognisers. arXiv:2512.17562</div></div></a>
+</div>
+</section>
+
+<section id="related">
+<h2><span class="num">10</span>Related pages</h2>
+<div class="related-grid">
+<a class="related-card" href="/topics/54-noise-suppression"><div class="rc-sec" style="color:var(--c-speech)">54 · Start here</div><div class="rc-title">Noise Suppression</div><div class="rc-hook">What the trained network does, step by step.</div></a>
+<a class="related-card" href="/topics/56-inside-speech-to-text"><div class="rc-sec" style="color:var(--c-speech)">56 · The other listener</div><div class="rc-title">Inside a Speech Recogniser</div><div class="rc-hook">Why a recogniser hears a cleaned call differently from a person.</div></a>
+<a class="related-card" href="/topics/29-finetuning-llms"><div class="rc-sec" style="color:var(--c-speech)">29 · The same idea for text</div><div class="rc-title">Fine-tuning LLMs</div><div class="rc-hook">Starting from weights that already work.</div></a>
+<a class="related-card" href="/topics/25-evaluation-reliability-safety"><div class="rc-sec" style="color:var(--c-speech)">25 · Measuring it</div><div class="rc-title">Evaluation &amp; Safety</div><div class="rc-hook">Metrics, test sets and what they hide.</div></a>
+</div>
+</section>
