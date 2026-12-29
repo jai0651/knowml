@@ -22,7 +22,7 @@ export function generateStaticParams() {
 export async function generateMetadata({ params }: Params): Promise<Metadata> {
   const { slug } = await params;
   const g = groups.find((x) => x.slug === slug);
-  return g ? pageMeta(g.href, g.name, `${partOf(g).headline.join(" ")}. ${g.pages.map((p) => p.short).join(", ")}.`) : {};
+  return g ? pageMeta(g.href, g.name, `${partOf(g).headline.join(" ").replace(/[^?.]$/, "$&.")} ${g.pages.map((p) => p.short).join(", ")}.`) : {};
 }
 
 const H2 = "mb-5 text-[24px] font-extrabold tracking-[-0.025em] text-ink sm:text-[28px]";
@@ -84,20 +84,6 @@ export default async function PartPage({ params }: Params) {
                 <span className="text-[14px] text-faint">{pills.join(" · ")}</span>
               </div>
             </header>
-
-            {part.facts.length > 0 && (
-              <section className="mb-16">
-                <h2 className={H2}>Numbers that will make sense by the end</h2>
-                <div className="grid gap-4 sm:grid-cols-3">
-                  {part.facts.map((f) => (
-                    <Link key={f.n} href={pageBySlug(f.ch)!.href} className={CARD}>
-                      <span className="mb-2 block text-[24px] font-extrabold leading-tight tracking-[-0.03em] text-accent">{f.n}</span>
-                      <span className="block text-[14.5px] leading-relaxed text-muted">{f.t}</span>
-                    </Link>
-                  ))}
-                </div>
-              </section>
-            )}
 
             <section className="mb-16">
               <h2 className={H2}>Questions you&rsquo;ll be able to answer</h2>

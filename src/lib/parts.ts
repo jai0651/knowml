@@ -7,8 +7,6 @@ export interface Part {
   /** Two halves of one line; the second carries the accent gradient. */
   headline: [string, string];
   intro: string[];
-  /** Numbers from the part's own chapters. `ch` is the page that explains it. */
-  facts: { n: string; t: string; ch: string }[];
   questions: { q: string; ch: string }[];
   able: string[];
   need: string;
